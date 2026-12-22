@@ -1,0 +1,60 @@
+/* Design tokens — M0 final picks from PLAN.md §12.
+   Palette: warm cream base, coral primary, supporting green / sunflower / soft blue;
+   purple is used sparingly. Block colours: welcome = coral, content = soft blue,
+   poll = green. Status: lobby = blue, live = green, paused = yellow, ended = neutral. */
+
+:root {
+  /* Base surfaces & text */
+  --color-cream: #fff8f0;
+  --color-surface: #ffffff;
+  --color-ink: #2b1e16;
+  --color-ink-muted: #66564b;
+  --color-line: #eadfd3;
+
+  /* Coral / orange primary */
+  --color-primary: #f4623a;
+  --color-primary-strong: #b93a18;
+  --color-primary-soft: #ffe4d9;
+
+  /* Supporting palette */
+  --color-green: #2f9e6b;
+  --color-green-soft: #ddf3e7;
+  --color-green-ink: #145c3d;
+
+  --color-sunflower: #f6c445;
+  --color-sunflower-soft: #fde8b0;
+  --color-sunflower-ink: #5c4300;
+
+  --color-blue: #6fa8dc;
+  --color-blue-soft: #dceeff;
+  --color-blue-ink: #1d4e79;
+
+  --color-purple: #7c5cbf;
+  --color-purple-soft: #ede4ff;
+  --color-purple-ink: #4c2c8a;
+
+  --color-neutral-soft: #efe9e2;
+  --color-neutral-ink: #5b5148;
+
+  /* Typography — final M0 pick: Plus Jakarta Sans (display) + Inter (body) */
+  --font-display: 'Plus Jakarta Sans Variable', 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-body: 'Inter Variable', 'Inter', system-ui, sans-serif;
+
+  /* Shape */
+  --radius-sm: 0.75rem;
+  --radius-card: 1.25rem; /* 20px — rounded cards 16–24px */
+  --radius-lg: 1.5rem; /* 24px */
+  --radius-pill: 999px;
+
+  /* Restrained elevation */
+  --shadow-soft: 0 8px 24px -12px rgb(43 30 22 / 0.18);
+  --shadow-card: 0 2px 6px rgb(43 30 22 / 0.05), 0 18px 45px -24px rgb(43 30 22 / 0.28);
+
+  /* Layout */
+  --shell-max: 70rem;
+
+  /* Motion (reduced-motion fallback lives in index.css) */
+  --motion-fast: 150ms;
+  --motion-base: 240ms;
+  --ease-out-soft: cubic-bezier(0.22, 1, 0.36, 1);
+}

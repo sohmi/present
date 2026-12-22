@@ -1,0 +1,111 @@
+"""FastAPI application factory for the Interactive Experience Platform backend."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from pathlib import Path
+
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from sqlalchemy.ext.asyncio import AsyncConnection
+
+from app.config import PROJECT_ROOT, Settings, get_settings
+from app.core.csrf import (
+    CSRF_COOKIE,
+    CsrfMiddleware,
+    generate_csrf_token,
+    is_plausible_csrf_token,
+)
+from app.core.errors import error_response
+from app.db import create_db_engine, read_tx
+
+FRONTEND_DIST_DIR = PROJECT_ROOT / "frontend" / "dist"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    settings: Settings = app.state.settings
+    engine = create_db_engine(settings.database_url)
+    app.state.engine = engine
+    try:
+        yield
+    finally:
+        await engine.dispose()
+
+
+def create_app(
+    settings: Settings | None = None,
+    *,
+    frontend_dist_dir: Path | None = None,
+) -> FastAPI:
+    """Build the FastAPI application.
+
+    ``frontend_dist_dir`` defaults to ``frontend/dist`` and is only served when a
+    built ``index.html`` is present; in development Vite serves the SPA and
+    proxies ``/api`` and ``/ws`` to this app.
+    """
+    resolved_settings = settings or get_settings()
+
+    app = FastAPI(
+        title="Interactive Experience Platform API",
+        version="0.1.0",
+        lifespan=lifespan,
+    )
+    app.state.settings = resolved_settings
+    app.add_middleware(CsrfMiddleware)
+
+    @app.get("/health", tags=["meta"])
+    async def health(request: Request) -> JSONResponse:
+        engine = request.app.state.engine
+
+        async def check(conn: AsyncConnection) -> None:
+            await conn.exec_driver_sql("SELECT 1")
+
+        try:
+            await read_tx(engine, check)
+        except Exception:
+            return error_response(503, "unhealthy", "Database is not reachable.")
+        return JSONResponse({"status": "ok"})
+
+    @app.get("/api/v1/csrf", tags=["meta"])
+    async def csrf(request: Request) -> JSONResponse:
+        existing = request.cookies.get(CSRF_COOKIE)
+        token = (
+            existing
+            if existing is not None and is_plausible_csrf_token(existing)
+            else generate_csrf_token()
+        )
+        response = JSONResponse({"csrf_token": token})
+        response.set_cookie(
+            key=CSRF_COOKIE,
+            value=token,
+            httponly=False,
+            samesite="lax",
+            secure=resolved_settings.cookie_secure,
+            path="/",
+        )
+        return response
+
+    _attach_spa(app, frontend_dist_dir or FRONTEND_DIST_DIR)
+    return app
+
+
+def _attach_spa(app: FastAPI, dist_dir: Path) -> None:
+    """Serve the built SPA when present; otherwise unknown paths return JSON 404."""
+    index_file = dist_dir / "index.html"
+    assets_dir = dist_dir / "assets"
+    if assets_dir.is_dir():
+        app.mount("/assets", StaticFiles(directory=assets_dir), name="frontend-assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False, response_model=None)
+    async def spa_fallback(full_path: str) -> FileResponse | JSONResponse:
+        first_segment = full_path.split("/", 1)[0]
+        is_spa_path = first_segment not in {"api", "ws", "health"}
+        if index_file.is_file() and is_spa_path:
+            return FileResponse(index_file)
+        return error_response(404, "not_found", "Not found.")
+
+
+app = create_app()
