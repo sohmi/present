@@ -7,15 +7,23 @@ export function NotFound() {
         <p className="text-sm font-semibold uppercase tracking-[0.18em] text-primary-strong">404</p>
         <h1 className="mt-3 text-3xl font-extrabold">This page isn&apos;t on the bill.</h1>
         <p className="mt-3 text-ink-muted">
-          The shell only has a landing page for now. Later milestones add the host dashboard,
-          editor, control room, Present screen, and phone flow.
+          We couldn&apos;t find that page. Head back home or open your host dashboard to manage
+          experiences.
         </p>
-        <Link
-          to="/"
-          className="mt-6 inline-flex min-h-12 items-center justify-center rounded-pill bg-primary px-6 text-sm font-bold text-ink shadow-soft transition-colors duration-150 hover:bg-primary-soft"
-        >
-          Back to the shell
-        </Link>
+        <div className="mt-6 flex flex-wrap justify-center gap-3">
+          <Link
+            to="/"
+            className="inline-flex min-h-12 items-center justify-center rounded-pill bg-primary px-6 text-sm font-bold text-ink shadow-soft transition-colors duration-150 hover:bg-primary-soft"
+          >
+            Back to home
+          </Link>
+          <Link
+            to="/dashboard"
+            className="inline-flex min-h-12 items-center justify-center rounded-pill border border-line bg-surface px-6 text-sm font-bold text-ink transition-colors duration-150 hover:border-primary"
+          >
+            Go to dashboard
+          </Link>
+        </div>
       </div>
     </main>
   );

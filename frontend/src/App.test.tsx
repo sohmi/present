@@ -1,12 +1,11 @@
 import { render, screen } from '@testing-library/react';
-import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 
 import { App } from './App';
-import { routes } from './router';
+import { renderApp } from './test/renderApp';
 
-describe('M0 frontend shell', () => {
-  it('renders the landing shell with the join code, blocks and status tokens', () => {
+describe('frontend shell', () => {
+  it('renders the landing page with join code, blocks, status tokens and auth links', () => {
     render(<App />);
 
     expect(
@@ -16,7 +15,12 @@ describe('M0 frontend shell', () => {
       }),
     ).toBeInTheDocument();
     expect(screen.getByTestId('join-code')).toHaveTextContent('K7M2QX');
-    expect(screen.getByText('M0 shell')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Create account' })).toHaveAttribute('href', '/signup');
+    expect(screen.getByRole('link', { name: 'Log in' })).toHaveAttribute('href', '/login');
+    expect(screen.getByRole('link', { name: /create your host account/i })).toHaveAttribute(
+      'href',
+      '/signup',
+    );
 
     for (const block of ['Welcome', 'Content', 'Poll']) {
       expect(screen.getAllByText(block).length).toBeGreaterThan(0);
@@ -27,17 +31,15 @@ describe('M0 frontend shell', () => {
   });
 
   it('renders a not-found screen for unknown routes', () => {
-    const memoryRouter = createMemoryRouter(routes, {
-      initialEntries: ['/missing-page'],
-      future: {
-        v7_relativeSplatPath: true,
-      },
-    });
-    render(<RouterProvider router={memoryRouter} future={{ v7_startTransition: true }} />);
+    renderApp(['/missing-page']);
 
     expect(
       screen.getByRole('heading', { level: 1, name: /this page isn't on the bill/i }),
     ).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: /back to the shell/i })).toHaveAttribute('href', '/');
+    expect(screen.getByRole('link', { name: /back to home/i })).toHaveAttribute('href', '/');
+    expect(screen.getByRole('link', { name: /go to dashboard/i })).toHaveAttribute(
+      'href',
+      '/dashboard',
+    );
   });
 });

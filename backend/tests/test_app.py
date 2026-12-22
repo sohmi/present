@@ -138,7 +138,8 @@ def test_csrf_blocks_unsafe_api_requests_without_matching_token(tmp_path: Path) 
         )
         # (The catch-all SPA route matches the path, so routing answers 405, not 403.)
         assert allowed.status_code == 405
-        assert allowed.json().get("error", {}).get("code") != "csrf_failed"
+        assert allowed.json()["error"]["code"] == "method_not_allowed"
+        assert "error" in allowed.json()
 
         # The /api prefix (without /v1) is protected too.
         api_root = client.post("/api", json={})
@@ -218,3 +219,56 @@ def test_spa_fallback_returns_json_404_without_build(tmp_path: Path) -> None:
         response = client.get("/")
     assert response.status_code == 404
     assert response.json()["error"]["code"] == "not_found"
+
+
+def test_405_and_validation_errors_use_error_envelope(tmp_path: Path) -> None:
+    app = create_app(_settings(tmp_path), frontend_dist_dir=tmp_path / "missing-dist")
+    with TestClient(app) as client:
+        token = client.get("/api/v1/csrf").json()["csrf_token"]
+        headers = {CSRF_HEADER: token}
+
+        wrong_method = client.delete("/api/v1/csrf", headers=headers)
+        assert wrong_method.status_code == 405
+        assert wrong_method.json() == {
+            "error": {
+                "code": "method_not_allowed",
+                "message": "Method not allowed.",
+                "details": {},
+            }
+        }
+
+        invalid_body = client.post(
+            "/api/v1/auth/signup",
+            json={"email": "not-an-email", "password": "short"},
+            headers=headers,
+        )
+        assert invalid_body.status_code == 422
+        body = invalid_body.json()
+        assert set(body) == {"error"}
+        assert body["error"]["code"] == "validation_error"
+        assert body["error"]["message"] == "Request validation failed."
+        errors = body["error"]["details"]["errors"]
+        assert isinstance(errors, list) and len(errors) >= 2
+        assert all({"loc", "msg", "type"} <= set(item) for item in errors)
+
+
+def test_app_database_access_goes_through_transaction_helpers() -> None:
+    """Only db.py may create engines/connections; modules must use read_tx/write_tx."""
+    app_dir = Path(__file__).resolve().parents[1] / "app"
+    forbidden = (
+        "create_async_engine",
+        "create_engine",
+        ".connect(",
+        ".begin(",
+        "AsyncSession",
+        "Session(",
+    )
+    offenders: list[tuple[str, str]] = []
+    for path in app_dir.rglob("*.py"):
+        if path.name == "db.py":
+            continue
+        source = path.read_text(encoding="utf-8")
+        for needle in forbidden:
+            if needle in source:
+                offenders.append((str(path.relative_to(app_dir)), needle))
+    assert offenders == []

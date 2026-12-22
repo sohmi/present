@@ -1,3 +1,7 @@
+import { Link } from 'react-router-dom';
+
+import { Brand } from '../components/Brand';
+
 const blockTokens = [
   {
     name: 'Welcome',
@@ -42,33 +46,26 @@ export function Landing() {
   return (
     <div className="min-h-screen overflow-hidden bg-cream text-ink">
       <header className="mx-auto flex w-full max-w-shell items-center justify-between gap-4 px-5 py-6 sm:px-8">
-        <a href="/" className="flex items-center gap-3 rounded-pill text-ink no-underline">
-          <span
-            aria-hidden="true"
-            className="grid h-10 w-10 place-items-center rounded-card bg-primary shadow-soft"
-          >
-            <span className="h-3.5 w-3.5 rounded-pill bg-cream" />
-          </span>
-          <span className="font-display text-lg font-extrabold tracking-tight">
-            Experience Platform
-          </span>
-        </a>
-        <nav aria-label="Page sections" className="flex items-center gap-2 sm:gap-4">
+        <Brand />
+        <nav aria-label="Primary" className="flex items-center gap-2 sm:gap-3">
           <a
             href="#blocks"
             className="hidden rounded-pill px-3 py-2 text-sm font-semibold text-ink-muted transition-colors duration-150 hover:text-ink sm:inline-flex"
           >
             Blocks
           </a>
-          <a
-            href="#tokens"
-            className="hidden rounded-pill px-3 py-2 text-sm font-semibold text-ink-muted transition-colors duration-150 hover:text-ink sm:inline-flex"
+          <Link
+            to="/login"
+            className="rounded-pill px-3 py-2 text-sm font-semibold text-ink-muted transition-colors duration-150 hover:text-ink"
           >
-            Tokens
-          </a>
-          <span className="rounded-pill border border-line bg-surface px-3 py-1.5 text-xs font-bold uppercase tracking-[0.14em] text-ink-muted">
-            M0 shell
-          </span>
+            Log in
+          </Link>
+          <Link
+            to="/signup"
+            className="inline-flex min-h-10 items-center justify-center rounded-pill bg-primary px-4 text-sm font-bold text-ink shadow-soft transition-colors duration-150 hover:bg-primary-soft"
+          >
+            Create account
+          </Link>
         </nav>
       </header>
 
@@ -88,18 +85,18 @@ export function Landing() {
             code, follow along together, and reveal results when the room is ready.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
-            <a
-              href="#blocks"
+            <Link
+              to="/signup"
               className="inline-flex min-h-12 items-center justify-center rounded-pill bg-primary px-6 text-sm font-bold text-ink shadow-soft transition-colors duration-150 hover:bg-primary-soft"
             >
-              Explore the shell
-            </a>
-            <a
-              href="#tokens"
+              Create your host account
+            </Link>
+            <Link
+              to="/login"
               className="inline-flex min-h-12 items-center justify-center rounded-pill border border-line bg-surface px-6 text-sm font-bold text-ink transition-colors duration-150 hover:border-primary"
             >
-              View design tokens
-            </a>
+              Log in to your dashboard
+            </Link>
           </div>
 
           <dl className="mt-10 grid max-w-xl gap-3 sm:grid-cols-3">
@@ -259,7 +256,7 @@ export function Landing() {
       <footer className="border-t border-line bg-surface">
         <div className="mx-auto flex w-full max-w-shell flex-col gap-2 px-5 py-6 text-sm text-ink-muted sm:flex-row sm:items-center sm:justify-between sm:px-8">
           <p>Working title placeholder · product name still open.</p>
-          <p>M0 scaffold · Vite + React + TypeScript + Tailwind</p>
+          <p>M1 host accounts · Vite + React + TypeScript + Tailwind</p>
         </div>
       </footer>
     </div>

@@ -21,14 +21,14 @@ if str(BACKEND_DIR) not in sys.path:
 
 from app.config import get_settings  # noqa: E402
 from app.db import BUSY_TIMEOUT_MS, ensure_database_directory  # noqa: E402
+from app.schema import metadata  # noqa: E402
 
 config = context.config
 
 if config.config_file_name is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
-# Models/metadata will be attached here as milestones add tables.
-target_metadata = None
+target_metadata = metadata
 
 
 def _sync_database_url() -> str:

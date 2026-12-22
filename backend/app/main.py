@@ -6,7 +6,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, Request
+from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.ext.asyncio import AsyncConnection
@@ -18,8 +18,10 @@ from app.core.csrf import (
     generate_csrf_token,
     is_plausible_csrf_token,
 )
-from app.core.errors import error_response
+from app.core.errors import error_response, register_error_handlers
 from app.db import create_db_engine, read_tx
+from app.modules.auth.routes import router as auth_router
+from app.modules.experiences.routes import router as experiences_router
 
 FRONTEND_DIST_DIR = PROJECT_ROOT / "frontend" / "dist"
 
@@ -55,6 +57,7 @@ def create_app(
     )
     app.state.settings = resolved_settings
     app.add_middleware(CsrfMiddleware)
+    register_error_handlers(app)
 
     @app.get("/health", tags=["meta"])
     async def health(request: Request) -> JSONResponse:
@@ -87,6 +90,11 @@ def create_app(
             path="/",
         )
         return response
+
+    api_v1 = APIRouter(prefix="/api/v1")
+    api_v1.include_router(auth_router)
+    api_v1.include_router(experiences_router)
+    app.include_router(api_v1)
 
     _attach_spa(app, frontend_dist_dir or FRONTEND_DIST_DIR)
     return app
