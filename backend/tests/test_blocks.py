@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from typing import Any
@@ -15,11 +16,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests.helpers import (
+    DEFAULT_PASSWORD,
     add_block,
     api_call,
     assert_error,
     create_experience,
     csrf_headers,
+    post_json,
     signup,
 )
 
@@ -719,6 +722,70 @@ async def test_block_routes_are_owner_scoped_and_hidden_when_deleted(
         {"title": "Welcome", "body": "Hello everyone"},
         POLL_CONFIG,
     ]
+
+
+async def _second_session_for_same_host(client: AsyncClient, client_factory: Any) -> AsyncClient:
+    """Return a second cookie jar logged into the same host account."""
+    other = await client_factory()
+    login = await post_json(
+        other,
+        "/api/v1/auth/login",
+        {"email": "host@example.com", "password": DEFAULT_PASSWORD},
+    )
+    assert login.status_code == 200, login.text
+    assert login.json()["email"] == "host@example.com"
+    return other
+
+
+async def test_concurrent_block_edits_with_same_if_match_exactly_one_wins(
+    app: FastAPI, client: AsyncClient, client_factory: Any
+) -> None:
+    await signup(client)
+    other = await _second_session_for_same_host(client, client_factory)
+    exp = await create_experience(client, title="Concurrent block edits")
+    eid = exp["id"]
+    draft = await _add_block(client, eid, version=1, block_type="welcome", config=WELCOME_CONFIG)
+    block_id = draft["blocks"][0]["id"]
+    version = draft["draft_version"]
+    assert version == 2
+
+    headers_a = await csrf_headers(client)
+    headers_b = await csrf_headers(other)
+    url = f"/api/v1/blocks/{block_id}"
+
+    async def edit(api: AsyncClient, csrf: dict[str, str], title: str) -> Response:
+        return await api.patch(
+            url,
+            json={"config": {"title": title, "body": f"from {title}"}},
+            headers={**csrf, "If-Match": str(version)},
+        )
+
+    first, second = await asyncio.gather(
+        edit(client, headers_a, "Tab A"),
+        edit(other, headers_b, "Tab B"),
+    )
+    responses = [first, second]
+    assert sorted(response.status_code for response in responses) == [200, 409]
+
+    winner = next(response for response in responses if response.status_code == 200).json()
+    loser = next(response for response in responses if response.status_code == 409)
+    error = assert_error(loser, 409, "stale_draft")
+    winning_config = winner["blocks"][0]["config"]
+    assert winning_config in (
+        {"title": "Tab A", "body": "from Tab A"},
+        {"title": "Tab B", "body": "from Tab B"},
+    )
+    assert winner["draft_version"] == version + 1
+    assert winner["published_revision"] == 0
+
+    # The conflict payload and final stored draft both reflect the single winner.
+    assert error["details"]["current"]["draft_version"] == version + 1
+    assert error["details"]["current"]["blocks"][0]["config"] == winning_config
+    final = await _draft(client, eid)
+    assert final["draft_version"] == version + 1
+    assert final["blocks"][0]["config"] == winning_config
+    rows = await _block_rows(app.state.engine, eid)
+    assert rows[0]["config"] == winning_config
 
 
 async def test_publish_snapshots_draft_and_later_edits_leave_snapshot_unchanged(
