@@ -478,6 +478,7 @@ Simultaneous votes from different participants: serialized by the session lock, 
 **Not part of the initial vertical slice, M0–M5 acceptance criteria, or single-choice poll criteria.** Built after M4 with its own tap and tally flow.
 
 - **Block type:** `emoji_battle` (separate from `poll`; `poll` remains exactly one vote per participant).
+- **Unlimited voting is exclusive to `emoji_battle` after M4.** Do not add a vote-mode field to `poll` or implement unlimited voting for polls; polls have no mode toggle and stay single-vote. Unlimited voting (repeat taps/submissions over time) belongs only to this post-M4 `emoji_battle` feature.
 - **Participation:** participants can tap repeatedly over time (e.g. repeatedly tapping emoji/option buttons).
 - **Client batching:** taps are flushed **every 1 second (1000 ms) or at 20 taps**, whichever comes first. Each batch carries a client-generated batch **ID** (`nanoid`). (Flushing every 250 ms would mean up to 4 writes per second per person, ~400 writes/sec with 100 people tapping; a 1 s flush interval keeps write load around 1 per second per active participant while the 20-tap maximum still bounds batch size.)
 - **Retries:** retrying a batch with the same ID returns its prior result and does not count the taps again. The client retains a batch it could not deliver and retries it; batches are processed in order per participant.
