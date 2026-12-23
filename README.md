@@ -21,7 +21,7 @@ A live-session platform: hosts build reusable experiences from **welcome**, **co
 - **Experiences:** owner-scoped list/create/get/rename/duplicate/soft-delete routes. Rename uses optimistic concurrency with `If-Match: <draft_version>`. Cross-tenant and soft-deleted experiences return `404 not_found`. Draft responses include `blocks` and `published_snapshot`.
 - **Error envelope:** `{"error": {"code", "message", "details"}}` for 400, 401, 403, 404, 405, 409, 422, 429, and 503 — including method-not-allowed (`405 method_not_allowed`), Pydantic/JSON validation (`422 validation_error` with `details.errors`), and `BusyError` (`503 busy`, `retryable: true`, `Retry-After: 1`).
 - **Frontend auth and dashboard:** React Query provider, `lib/api.ts` (CSRF token fetch/cache, `X-CSRF-Token` on unsafe requests, one automatic retry on `csrf_failed`, envelope parsing into `ApiError`), `/signup`, `/login`, and protected `/dashboard`. Guests visiting `/dashboard` are redirected to `/login` and returned after logging in; logged-in hosts visiting `/login` or `/signup` are redirected to `/dashboard`. The dashboard supports create, inline rename (with stale-draft reload), duplicate, inline-confirm delete, and logout.
-- **Tooling:** pytest, Ruff, mypy, ESLint, Prettier, TypeScript, Vitest, Testing Library + user-event.
+- **Tooling:** pytest, Ruff, mypy, ESLint, Prettier, TypeScript, Vitest, Testing Library + user-event, and Playwright for the editor E2E test.
 
 **Not built yet:** M3 sessions (`sessions`: lobby/live/paused/join codes/QR/control room), WebSockets, voting, and results. `DELETE /api/v1/experiences/{id}` still calls `assert_no_active_sessions`, which remains a no-op until the `sessions` table exists in M3. The join code shown on the landing page is still a static visual preview.
 
@@ -290,7 +290,7 @@ PLAN.md §13 rules: pages, API, cookies, and WebSockets stay same-origin through
 ### Backend (from `backend/`, venv active)
 
 ```powershell
-pytest                                   # 53 M1+M2 tests
+pytest                                   # 55 M1+M2 tests
 ruff check .
 ruff format --check .
 mypy
@@ -301,10 +301,10 @@ Highlights of the test suite:
 
 - `tests/test_app.py` — `/health`, settings parsing/validation, CSRF cookie/header behaviour and rejection, SPA fallback with/without a build, 405 + validation error envelopes, and a static guard that only `db.py` creates engines/connections (every other module uses `read_tx`/`write_tx`).
 - `tests/test_db.py` — PRAGMAs on every connection; `write_tx` executes one `BEGIN IMMEDIATE` per transaction and no implicit `BEGIN` (checked against actual executed statements); `read_tx` executes one `BEGIN DEFERRED`; rollback on error; concurrent writes with and without the per-session lock; a held-open write waits up to `busy_timeout`, retries with 25–100 ms jittered backoff, and fails as `BusyError` after 3 attempts; non-busy `OperationalError` and `IntegrityError` are not retried; inside one `read_tx`, two reads stay equal while another connection commits a write between them, and a later `read_tx` sees that write.
-- `tests/test_migrations.py` — Alembic `upgrade head` creates `users`, `user_sessions`, `experiences`, and `experience_blocks` with the M1/M2 indexes and constraints (including `UNIQUE (experience_id, position)` and the partial M1 index); `downgrade base` removes them.
+- `tests/test_migrations.py` — Alembic `upgrade head` creates `users`, `user_sessions`, `experiences`, and `experience_blocks` with the M1/M2 indexes and constraints (including `UNIQUE (experience_id, position)` and the partial M1 index); `downgrade base` removes them; upgrading a database seeded at M1 (`0002_m1_auth_experiences`) with existing user, session, active experience, and soft-deleted experience rows to `0003` preserves every M1 row intact and accepts new blocks referencing the existing experience.
 - `tests/test_auth.py` — Argon2id hash prefix and no plaintext, SHA-256 token hash stored instead of the raw cookie, cookie flags (`HttpOnly`, `SameSite=Lax`, `Path=/`, `Max-Age`, `Secure` per setting), 30-day expiry, case-insensitive duplicate email, validation envelopes, login wrong/unknown credentials, expired/bogus session rejection, logout deleting only the current session, and CSRF on auth mutations.
 - `tests/test_experiences.py` — auth requirement on all routes, owner scoping and `updated_at` ordering, `If-Match` parsing and version bumps, `409 stale_draft` with `details.current`, cross-tenant/deleted → 404, soft delete hiding, duplicate copying the draft row and blocks (new IDs, order/configs, source untouched, copy edits isolated, unpublished copy) into a version 1 row while calling the block-copy hook, delete calling the active-session hook (including rollback when it rejects), and 405/422/503 envelopes.
-- `tests/test_blocks.py` — auth on all block/publish routes; server-side validation, normalization, and boundaries for every block type; update validating against stored type; middle-block deletion compacting positions and DB unique-constraint backstop; reorder atomicity and complete-permutation rules; stale edits returning the current draft for every block mutation; owner scoping on `/blocks/{block_id}` including deleted experiences and another host's block; publish rejecting empty drafts and corrupt stored configs; snapshot immutability after later edits; republishing as revision 2; and CSRF on every M2 mutation.
+- `tests/test_blocks.py` — auth on all block/publish routes; server-side validation, normalization, and boundaries for every block type; update validating against stored type; middle-block deletion compacting positions and DB unique-constraint backstop; reorder atomicity and complete-permutation rules; stale edits returning the current draft for every block mutation; owner scoping on `/blocks/{block_id}` including deleted experiences and another host's block; two concurrent block edits with the same `If-Match` from separate sessions serializing through `write_tx` so exactly one gets `200` and the other gets `409 stale_draft` with the winner's draft in `details.current`; publish rejecting empty drafts and corrupt stored configs; snapshot immutability after later edits; republishing as revision 2; and CSRF on every M2 mutation.
 
 Each API test runs against a fresh temporary SQLite database migrated to head and the real FastAPI app via `httpx.AsyncClient(ASGITransport)`; direct DB assertions use `read_tx`/`write_tx`.
 
@@ -317,9 +317,22 @@ npm run format:check  # Prettier
 npm run typecheck     # tsc --noEmit
 npm run build         # typecheck + production build to dist/
 npm run format        # apply Prettier
+npm run test:e2e      # build, recreate the E2E DB, migrate, start backend, run Playwright
 ```
 
-Frontend test highlights: landing + 404 (`App.test.tsx`); CSRF caching/header/rotation retry and error-envelope parsing (`lib/api.test.ts`); protected-route redirect and return, login failure, signup, duplicate email, guest-only redirect, session-check retry (`auth.test.tsx`); dashboard create/rename with `If-Match`, `stale_draft` refresh, duplicate/delete with inline confirm, `active_session_exists` error, list retry, and logout cache clearing (`dashboard.test.tsx`); editor add/edit/delete/reorder via keyboard and Move buttons, client-side poll validation, stale-draft refresh and retry, publish revision indicators, draft vs frozen published snapshot preview, and dashboard Edit navigation (`editor.test.tsx`), backed by an in-memory fake API (`test/mockApi.ts`) that mirrors the M1/M2 endpoints, CSRF, `If-Match`, ownership/error envelope, and duplicate block copying.
+Playwright E2E requires the Chromium browser once per machine:
+
+```powershell
+npx playwright install chromium
+```
+
+`npm run test:e2e` runs `playwright.config.ts`, whose `webServer` starts `backend/tests/e2e_server.py` from `backend/` using `backend/.venv/Scripts/python.exe` (override with `E2E_PYTHON`). That launcher deletes and recreates `backend/data/playwright_e2e.db`, runs `alembic upgrade head`, and serves the FastAPI API + built SPA on `http://127.0.0.1:8011` (override with `E2E_HOST` / `E2E_PORT`). The single Chromium test signs up, creates an experience, adds all three block types, **pointer-drags** the Poll grip onto Welcome with real mouse events, verifies the `PUT /blocks/order` request and persisted order after `page.reload()`, publishes revision 1, edits Welcome after publish, then checks Preview shows the updated draft in one order while the Published snapshot still shows the original blocks/title in the dragged order.
+
+Frontend test highlights: landing + 404 (`App.test.tsx`); CSRF caching/header/rotation retry and error-envelope parsing (`lib/api.test.ts`); protected-route redirect and return, login failure, signup, duplicate email, guest-only redirect, session-check retry (`auth.test.tsx`); dashboard create/rename with `If-Match`, `stale_draft` refresh, duplicate/delete with inline confirm, `active_session_exists` error, list retry, and logout cache clearing (`dashboard.test.tsx`); editor add/edit/delete/reorder via keyboard and Move buttons, client-side poll validation, stale-draft refresh and retry, publish revision indicators, draft vs frozen published snapshot preview, and dashboard Edit navigation (`editor.test.tsx`), backed by an in-memory fake API (`test/mockApi.ts`) that mirrors the M1/M2 endpoints, CSRF, `If-Match`, ownership/error envelope, and duplicate block copying; and the real-browser pointer-drag/reload/publish/preview flow (`e2e/editor.spec.ts`).
+
+#### Known dependency audit findings
+
+`npm audit` reports 2 vulnerable package records (1 moderate, 1 high) coming from 4 advisories against `react-router@6.30.6`, reached through the direct production dependency `react-router-dom@6.30.6` (which is in the shipped SPA bundle via `dist/assets/index-*.js`). `react-router-dom` is reported separately only because it depends on the vulnerable `react-router`. The advisories are open redirects via backslash in `<Link>` / `useNavigate` and via tab characters in `redirect()`, arbitrary constructor injection via `deserializeErrors()` in SSR hydration, and a high-severity ReDoS in `matchPath` / `matchRoutes` trailing-slash handling. The only offered fix is `npm audit fix --force` upgrading to `react-router-dom@7.18.8` (semver-major); it was intentionally not force-upgraded during M2 hardening. `@playwright/test` is a devDependency and does not ship in the production bundle.
 
 ---
 
@@ -359,10 +372,12 @@ interactive-experience-platform/
 │   │   └── modules/
 │   │       ├── auth/        # routes.py, schemas.py, service.py
 │   │       └── experiences/ # routes.py, schemas.py, service.py, blocks.py, hooks.py
-│   └── tests/               # conftest.py, helpers.py, test_app.py, test_auth.py, test_experiences.py, test_blocks.py, test_db.py, test_migrations.py
+│   └── tests/               # conftest.py, helpers.py, test_app.py, test_auth.py, test_experiences.py, test_blocks.py, test_db.py, test_migrations.py, e2e_server.py
 └── frontend/
-    ├── package.json         # React, React Query, React Router, @dnd-kit, Tailwind, Vitest, etc.
+    ├── package.json         # React, React Query, React Router, @dnd-kit, Tailwind, Vitest, Playwright, etc.
     ├── vite.config.ts       # host: true, /api + /ws proxy, Vitest config
+    ├── playwright.config.ts # Chromium project + isolated backend webServer
+    ├── e2e/editor.spec.ts   # pointer drag, reload, publish, draft vs snapshot preview
     ├── tailwind.config.ts
     ├── src/
     │   ├── main.tsx, App.tsx, router.tsx
