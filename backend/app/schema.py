@@ -1,8 +1,9 @@
 """SQLAlchemy Core table definitions for the tables that exist so far.
 
 ``alembic/env.py`` uses :data:`metadata` as ``target_metadata``. M1 owns
-``users``, ``user_sessions`` and ``experiences``; M2 adds ``experience_blocks``.
-Later milestones add their own tables and migrations.
+``users``, ``user_sessions`` and ``experiences``; M2 adds ``experience_blocks``;
+M3 adds ``sessions``, ``session_blocks`` and ``participants``. Later milestones
+add their own tables and migrations.
 """
 
 from __future__ import annotations
@@ -97,3 +98,84 @@ Index(
     experience_blocks.c.experience_id,
     experience_blocks.c.position,
 )
+
+sessions = Table(
+    "sessions",
+    metadata,
+    Column("id", String(36), primary_key=True),
+    Column("experience_id", String(36), ForeignKey("experiences.id"), nullable=False),
+    Column("host_id", String(36), ForeignKey("users.id"), nullable=False),
+    Column("experience_title", String(120), nullable=False),
+    Column("published_revision", Integer, nullable=False),
+    Column("status", String(16), nullable=False, server_default="lobby"),
+    Column("join_code", String(6), nullable=False),
+    Column("current_block_id", String(36), nullable=True),
+    Column("revision", Integer, nullable=False, server_default="0"),
+    Column("created_at", String(32), nullable=False),
+    Column("started_at", String(32), nullable=True),
+    Column("ended_at", String(32), nullable=True),
+    CheckConstraint(
+        "status IN ('lobby', 'live', 'paused', 'ended')",
+        name="ck_sessions_status",
+    ),
+)
+Index("ix_sessions_host_status", sessions.c.host_id, sessions.c.status)
+Index("ix_sessions_experience_status", sessions.c.experience_id, sessions.c.status)
+Index(
+    "uq_sessions_join_code_active",
+    sessions.c.join_code,
+    unique=True,
+    sqlite_where=sessions.c.status != "ended",
+)
+
+session_blocks = Table(
+    "session_blocks",
+    metadata,
+    Column(
+        "session_id",
+        String(36),
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        primary_key=True,
+    ),
+    Column("block_id", String(36), primary_key=True),
+    Column("position", Integer, nullable=False),
+    Column("type", String(16), nullable=False),
+    Column("config", JSON(none_as_null=True), nullable=False),
+    Column("state", String(16), nullable=False, server_default="pending"),
+    CheckConstraint(
+        "type IN ('welcome', 'content', 'poll')",
+        name="ck_session_blocks_type",
+    ),
+    CheckConstraint(
+        "state IN ('pending', 'open', 'closed', 'revealed')",
+        name="ck_session_blocks_state",
+    ),
+    UniqueConstraint(
+        "session_id",
+        "position",
+        name="uq_session_blocks_session_position",
+    ),
+)
+
+participants = Table(
+    "participants",
+    metadata,
+    Column("id", String(36), primary_key=True),
+    Column(
+        "session_id",
+        String(36),
+        ForeignKey("sessions.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("display_name", String(30), nullable=False),
+    Column("display_name_normalized", String(64), nullable=False),
+    Column("token_hash", String(64), nullable=False, unique=True),
+    Column("joined_at", String(32), nullable=False),
+    Column("last_seen_at", String(32), nullable=False),
+    UniqueConstraint(
+        "session_id",
+        "display_name_normalized",
+        name="uq_participants_session_display_name",
+    ),
+)
+Index("ix_participants_session_id", participants.c.session_id)

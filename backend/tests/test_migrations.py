@@ -1,4 +1,4 @@
-"""M0–M2: Alembic upgrade/downgrade smoke test against a temporary SQLite file."""
+"""M0–M3: Alembic upgrade/downgrade smoke test against a temporary SQLite file."""
 
 from __future__ import annotations
 
@@ -11,9 +11,11 @@ from alembic.config import Config
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 M1_REVISION = "0002_m1_auth_experiences"
-EXPECTED_HEAD = "0003_m2_editor_publish"
+M2_REVISION = "0003_m2_editor_publish"
+EXPECTED_HEAD = "0004_m3_sessions"
 M1_TABLES = {"users", "user_sessions", "experiences"}
 M2_TABLES = {"experience_blocks"}
+M3_TABLES = {"sessions", "session_blocks", "participants"}
 
 
 def _tables(conn: sqlite3.Connection) -> set[str]:
@@ -41,16 +43,26 @@ def test_alembic_upgrade_head_and_downgrade_base(
         assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
             (EXPECTED_HEAD,)
         ]
-        assert _tables(conn) >= M1_TABLES | M2_TABLES | {"alembic_version"}
+        assert _tables(conn) >= M1_TABLES | M2_TABLES | M3_TABLES | {"alembic_version"}
         indexes = _indexes(conn)
         assert "ix_user_sessions_user_id" in indexes
         assert "ix_experiences_owner_active" in indexes
         assert "ix_experience_blocks_experience_position" in indexes
+        assert "ix_sessions_host_status" in indexes
+        assert "ix_sessions_experience_status" in indexes
+        assert "uq_sessions_join_code_active" in indexes
+        assert "ix_participants_session_id" in indexes
         partial_sql = conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?",
             ("ix_experiences_owner_active",),
         ).fetchone()[0]
         assert "WHERE deleted_at IS NULL" in partial_sql
+        join_code_partial_sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?",
+            ("uq_sessions_join_code_active",),
+        ).fetchone()[0]
+        assert "UNIQUE" in join_code_partial_sql
+        assert "WHERE status != 'ended'" in join_code_partial_sql
 
         block_sql = conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
@@ -68,6 +80,34 @@ def test_alembic_upgrade_head_and_downgrade_base(
             for name in unique_indexes
         ]
         assert ["experience_id", "position"] in unique_columns
+
+        # M3 constraints: session block states, participant name uniqueness.
+        session_blocks_sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+            ("session_blocks",),
+        ).fetchone()[0]
+        assert "ck_session_blocks_state" in session_blocks_sql
+        assert "uq_session_blocks_session_position" in session_blocks_sql
+        sessions_sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+            ("sessions",),
+        ).fetchone()[0]
+        assert "ck_sessions_status" in sessions_sql
+        participants_sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+            ("participants",),
+        ).fetchone()[0]
+        assert "uq_participants_session_display_name" in participants_sql
+
+    # Downgrading M3 drops only the M3 tables.
+    command.downgrade(config, M2_REVISION)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
+            (M2_REVISION,)
+        ]
+        tables = _tables(conn)
+        assert tables.isdisjoint(M3_TABLES)
+        assert tables >= M1_TABLES | M2_TABLES
 
     # Downgrading M2 drops only experience_blocks.
     command.downgrade(config, M1_REVISION)
@@ -164,19 +204,21 @@ def test_upgrade_from_m1_preserves_existing_data(
         assert len(before["user_sessions"]) == 1
         assert len(before["experiences"]) == 2
 
-    # Upgrade to M2 (0003) and assert every M1 row is byte-for-byte intact.
+    # Upgrade to head (M3) and assert every M1 row is byte-for-byte intact.
     command.upgrade(config, EXPECTED_HEAD)
     with sqlite3.connect(db_path) as conn:
         assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
             (EXPECTED_HEAD,)
         ]
-        assert _tables(conn) >= M1_TABLES | M2_TABLES | {"alembic_version"}
+        assert _tables(conn) >= M1_TABLES | M2_TABLES | M3_TABLES | {"alembic_version"}
         after = {
             table: conn.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()
             for table in sorted(M1_TABLES)
         }
         assert after == before
         assert conn.execute("SELECT COUNT(*) FROM experience_blocks").fetchone() == (0,)
+        for table in sorted(M3_TABLES):
+            assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,)
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
 
