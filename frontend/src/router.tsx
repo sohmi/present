@@ -6,6 +6,8 @@ import { NotFound } from './pages/NotFound';
 import { Login } from './pages/auth/Login';
 import { Signup } from './pages/auth/Signup';
 import { Dashboard } from './pages/dashboard/Dashboard';
+import { Editor } from './pages/editor/Editor';
+import { Preview } from './pages/editor/Preview';
 
 export const routes: RouteObject[] = [
   {
@@ -31,6 +33,14 @@ export const routes: RouteObject[] = [
       {
         path: '/dashboard',
         element: <Dashboard />,
+      },
+      {
+        path: '/experiences/:id/editor',
+        element: <Editor />,
+      },
+      {
+        path: '/experiences/:id/preview',
+        element: <Preview />,
       },
     ],
   },

@@ -1,3 +1,5 @@
+import type { Block, BlockConfig, BlockType, PublishedSnapshot } from './blocks';
+
 export interface User {
   id: string;
   email: string;
@@ -17,7 +19,8 @@ export interface ExperienceSummary {
 }
 
 export interface ExperienceDraft extends ExperienceSummary {
-  blocks: unknown[];
+  blocks: Block[];
+  published_snapshot: PublishedSnapshot | null;
 }
 
 export interface ExperienceListResponse {
@@ -214,5 +217,42 @@ export const api = {
   duplicateExperience: (id: string) =>
     apiRequest<ExperienceDraft>(`/api/v1/experiences/${encodeURIComponent(id)}/duplicate`, {
       method: 'POST',
+    }),
+  getExperience: (id: string) =>
+    apiRequest<ExperienceDraft>(`/api/v1/experiences/${encodeURIComponent(id)}`),
+  addBlock: (
+    experienceId: string,
+    draftVersion: number,
+    input: { type: BlockType; config: BlockConfig },
+  ) =>
+    apiRequest<ExperienceDraft>(`/api/v1/experiences/${encodeURIComponent(experienceId)}/blocks`, {
+      method: 'POST',
+      headers: { 'If-Match': String(draftVersion) },
+      body: input,
+    }),
+  updateBlock: (blockId: string, draftVersion: number, config: BlockConfig) =>
+    apiRequest<ExperienceDraft>(`/api/v1/blocks/${encodeURIComponent(blockId)}`, {
+      method: 'PATCH',
+      headers: { 'If-Match': String(draftVersion) },
+      body: { config },
+    }),
+  deleteBlock: (blockId: string, draftVersion: number) =>
+    apiRequest<ExperienceDraft>(`/api/v1/blocks/${encodeURIComponent(blockId)}`, {
+      method: 'DELETE',
+      headers: { 'If-Match': String(draftVersion) },
+    }),
+  reorderBlocks: (experienceId: string, draftVersion: number, blockIds: string[]) =>
+    apiRequest<ExperienceDraft>(
+      `/api/v1/experiences/${encodeURIComponent(experienceId)}/blocks/order`,
+      {
+        method: 'PUT',
+        headers: { 'If-Match': String(draftVersion) },
+        body: { block_ids: blockIds },
+      },
+    ),
+  publishExperience: (experienceId: string, draftVersion: number) =>
+    apiRequest<ExperienceDraft>(`/api/v1/experiences/${encodeURIComponent(experienceId)}/publish`, {
+      method: 'POST',
+      headers: { 'If-Match': String(draftVersion) },
     }),
 };

@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
+BlockType = Literal["welcome", "content", "poll"]
 
 
 class ExperienceCreateIn(BaseModel):
@@ -45,8 +46,16 @@ class ExperienceSummaryOut(BaseModel):
     updated_at: str
 
 
+class BlockOut(BaseModel):
+    id: str
+    type: str
+    position: int
+    config: dict[str, Any]
+
+
 class ExperienceDraftOut(ExperienceSummaryOut):
-    blocks: list[dict[str, Any]] = Field(default_factory=list)
+    blocks: list[BlockOut] = Field(default_factory=list)
+    published_snapshot: dict[str, Any] | None = None
 
 
 class ExperienceListOut(BaseModel):
@@ -56,3 +65,22 @@ class ExperienceListOut(BaseModel):
 class ExperienceDeletedOut(BaseModel):
     id: str
     deleted: bool = True
+
+
+class BlockCreateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    type: BlockType
+    config: dict[str, Any]
+
+
+class BlockUpdateIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    config: dict[str, Any]
+
+
+class BlockOrderIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    block_ids: list[str]

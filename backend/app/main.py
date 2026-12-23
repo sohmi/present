@@ -21,6 +21,7 @@ from app.core.csrf import (
 from app.core.errors import error_response, register_error_handlers
 from app.db import create_db_engine, read_tx
 from app.modules.auth.routes import router as auth_router
+from app.modules.experiences.routes import blocks_router
 from app.modules.experiences.routes import router as experiences_router
 
 FRONTEND_DIST_DIR = PROJECT_ROOT / "frontend" / "dist"
@@ -94,6 +95,7 @@ def create_app(
     api_v1 = APIRouter(prefix="/api/v1")
     api_v1.include_router(auth_router)
     api_v1.include_router(experiences_router)
+    api_v1.include_router(blocks_router)
     app.include_router(api_v1)
 
     _attach_spa(app, frontend_dist_dir or FRONTEND_DIST_DIR)

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 import { Brand } from '../../components/Brand';
 import { ApiError, type ExperienceSummary } from '../../lib/api';
@@ -169,8 +169,8 @@ export function Dashboard() {
               Your experiences
             </h1>
             <p className="mt-2 max-w-xl text-ink-muted">
-              Create an experience, rename it, or make a copy to reuse. Block editing and publishing
-              arrive in the next milestone.
+              Create an experience, build and reorder its blocks, preview it, and publish a snapshot
+              when it is ready. You can also rename or duplicate one to reuse.
             </p>
           </div>
           {user ? (
@@ -349,6 +349,18 @@ export function Dashboard() {
                         </form>
                       ) : (
                         <div className="mt-5 flex flex-wrap gap-2">
+                          <Link
+                            to={`/experiences/${experience.id}/editor`}
+                            className="inline-flex min-h-10 items-center justify-center rounded-pill bg-primary px-4 text-sm font-bold text-ink shadow-soft transition-colors duration-150 hover:bg-primary-soft"
+                          >
+                            Edit
+                          </Link>
+                          <Link
+                            to={`/experiences/${experience.id}/preview`}
+                            className={secondaryButtonClass}
+                          >
+                            Preview
+                          </Link>
                           <button
                             type="button"
                             onClick={() => startRename(experience)}

@@ -1,4 +1,13 @@
 import type { ExperienceDraft, ExperienceSummary, User } from '../lib/api';
+import {
+  BLOCK_TYPES,
+  validateAndNormalizeBlock,
+  type Block,
+  type BlockConfig,
+  type BlockFormDraft,
+  type BlockType,
+  type PublishedSnapshot,
+} from '../lib/blocks';
 
 export const DEFAULT_PASSWORD = 'password123';
 
@@ -43,6 +52,12 @@ interface Account {
   password: string;
 }
 
+interface ValidationIssue {
+  loc: Array<string | number>;
+  msg: string;
+  type: string;
+}
+
 export function makeUser(overrides: Partial<User> = {}): User {
   return {
     id: 'user-1',
@@ -64,6 +79,10 @@ function fail(
   details: Record<string, unknown> = {},
 ): MockResult {
   return { status, body: { error: { code, message, details } } };
+}
+
+function validationFail(errors: ValidationIssue[]): MockResult {
+  return fail(422, 'validation_error', 'Request validation failed.', { errors });
 }
 
 function normalizeHeaders(raw: HeadersInit | undefined): Record<string, string> {
@@ -96,9 +115,71 @@ function asRecord(value: unknown): Record<string, unknown> {
   return {};
 }
 
+function isBlockType(value: string): value is BlockType {
+  return (BLOCK_TYPES as readonly string[]).includes(value);
+}
+
+function validateMockBlock(type: string, config: unknown): BlockConfig | ValidationIssue[] {
+  if (!isBlockType(type)) {
+    return [{ loc: ['body', 'type'], msg: 'Unknown block type.', type: 'literal_error' }];
+  }
+  if (!config || typeof config !== 'object' || Array.isArray(config)) {
+    return [{ loc: ['body', 'config'], msg: 'Config must be an object.', type: 'dict_type' }];
+  }
+  const record = config as Record<string, unknown>;
+  const allowed: Record<BlockType, string[]> = {
+    welcome: ['title', 'body'],
+    content: ['title', 'body', 'image_url'],
+    poll: ['question', 'options'],
+  };
+  const issues: ValidationIssue[] = [];
+  for (const key of Object.keys(record)) {
+    if (!allowed[type].includes(key)) {
+      issues.push({
+        loc: ['body', 'config', key],
+        msg: 'Unexpected field.',
+        type: 'extra_forbidden',
+      });
+    }
+  }
+  for (const key of ['title', 'body', 'image_url', 'question'] as const) {
+    if (record[key] !== undefined && record[key] !== null && typeof record[key] !== 'string') {
+      issues.push({
+        loc: ['body', 'config', key],
+        msg: `${key} must be a string.`,
+        type: 'string_type',
+      });
+    }
+  }
+  if (
+    record.options !== undefined &&
+    record.options !== null &&
+    (!Array.isArray(record.options) || record.options.some((option) => typeof option !== 'string'))
+  ) {
+    issues.push({
+      loc: ['body', 'config', 'options'],
+      msg: 'Options must be a list of strings.',
+      type: 'list_type',
+    });
+  }
+  if (issues.length > 0) {
+    return issues;
+  }
+  const result = validateAndNormalizeBlock(type, record as BlockFormDraft);
+  if (!result.config) {
+    return result.errors.map((message) => ({
+      loc: ['body', 'config'],
+      msg: message,
+      type: 'value_error',
+    }));
+  }
+  return result.config;
+}
+
 /**
- * In-memory fake of the M1 backend used by frontend tests. It enforces the same
- * CSRF header and error-envelope contract as the FastAPI app.
+ * In-memory fake of the M1/M2 backend used by frontend tests. It enforces the
+ * same CSRF header, If-Match concurrency, ownership and error-envelope contract
+ * as the FastAPI app.
  */
 export class MockApi {
   user: User | null = null;
@@ -134,7 +215,8 @@ export class MockApi {
         published_at: seed.published_at ?? null,
         created_at: timestamp,
         updated_at: seed.updated_at ?? timestamp,
-        blocks: seed.blocks ?? [],
+        blocks: seed.blocks ? this.clone(seed.blocks) : [],
+        published_snapshot: seed.published_snapshot ?? null,
       };
       this.experiences.push(draft);
     }
@@ -212,8 +294,9 @@ export class MockApi {
   }
 
   private summary(experience: ExperienceDraft): ExperienceSummary {
-    const { blocks: _blocks, ...summary } = experience;
+    const { blocks: _blocks, published_snapshot: _snapshot, ...summary } = experience;
     void _blocks;
+    void _snapshot;
     return this.clone(summary);
   }
 
@@ -224,6 +307,7 @@ export class MockApi {
   private createDraft(input: {
     title: string;
     description: string;
+    blocks?: Block[];
     published_revision?: number;
     published_at?: string | null;
   }): ExperienceDraft {
@@ -237,10 +321,51 @@ export class MockApi {
       published_at: input.published_at ?? null,
       created_at: timestamp,
       updated_at: timestamp,
-      blocks: [],
+      blocks: input.blocks ? this.clone(input.blocks) : [],
+      published_snapshot: null,
     };
     this.experiences.push(draft);
     return draft;
+  }
+
+  private parseIfMatch(headers: Record<string, string>): number | null {
+    const raw = headers['if-match'];
+    if (!raw) {
+      return null;
+    }
+    const match = /^\s*"?(\d+)"?\s*$/.exec(raw);
+    return match ? Number(match[1]) : null;
+  }
+
+  private invalidIfMatch(): MockResult {
+    return fail(
+      400,
+      'invalid_if_match',
+      'If-Match header with the current draft version is required.',
+    );
+  }
+
+  private staleDraft(experience: ExperienceDraft): MockResult {
+    return fail(409, 'stale_draft', 'This experience was changed by another request.', {
+      current: this.draft(experience),
+    });
+  }
+
+  private findBlock(
+    blockId: string,
+  ): { experience: ExperienceDraft; block: Block; index: number } | null {
+    for (const experience of this.experiences) {
+      const index = experience.blocks.findIndex((block) => block.id === blockId);
+      if (index >= 0) {
+        return { experience, block: experience.blocks[index], index };
+      }
+    }
+    return null;
+  }
+
+  private bumpDraft(experience: ExperienceDraft): void {
+    experience.draft_version += 1;
+    experience.updated_at = this.nextTimestamp();
   }
 
   private handle(
@@ -349,11 +474,216 @@ export class MockApi {
       if (!source) {
         return fail(404, 'not_found', 'Experience not found.');
       }
+      const copiedBlocks: Block[] = source.blocks.map((block, index) => ({
+        ...this.clone(block),
+        id: this.nextId('blk'),
+        position: index,
+      }));
       const copy = this.createDraft({
         title: `Copy of ${source.title}`.slice(0, 120),
         description: source.description,
+        blocks: copiedBlocks,
       });
       return ok(this.draft(copy), 201);
+    }
+
+    const orderMatch = /^\/api\/v1\/experiences\/([^/]+)\/blocks\/order$/.exec(path);
+    if (orderMatch && method === 'PUT') {
+      if (!this.user) {
+        return fail(401, 'unauthenticated', 'You need to log in.');
+      }
+      const ifMatch = this.parseIfMatch(headers);
+      if (ifMatch === null) {
+        return this.invalidIfMatch();
+      }
+      const experience = this.experiences.find((item) => item.id === orderMatch[1]);
+      if (!experience) {
+        return fail(404, 'not_found', 'Experience not found.');
+      }
+      if (experience.draft_version !== ifMatch) {
+        return this.staleDraft(experience);
+      }
+      const payload = asRecord(body);
+      const rawIds = payload.block_ids;
+      const validShape = Array.isArray(rawIds) && rawIds.every((item) => typeof item === 'string');
+      const requestedIds = validShape ? (rawIds as string[]) : [];
+      const currentIds = experience.blocks.map((block) => block.id);
+      const isPermutation =
+        validShape &&
+        requestedIds.length === currentIds.length &&
+        new Set(requestedIds).size === requestedIds.length &&
+        requestedIds.every((id) => currentIds.includes(id));
+      if (!isPermutation) {
+        return validationFail([
+          {
+            loc: ['body', 'block_ids'],
+            msg: 'block_ids must contain each block of the experience exactly once.',
+            type: 'value_error',
+          },
+        ]);
+      }
+      const byId = new Map(experience.blocks.map((block) => [block.id, block]));
+      experience.blocks = requestedIds.map((id, index) => ({
+        ...(byId.get(id) as Block),
+        position: index,
+      }));
+      this.bumpDraft(experience);
+      return ok(this.draft(experience));
+    }
+
+    const addBlockMatch = /^\/api\/v1\/experiences\/([^/]+)\/blocks$/.exec(path);
+    if (addBlockMatch && method === 'POST') {
+      if (!this.user) {
+        return fail(401, 'unauthenticated', 'You need to log in.');
+      }
+      const ifMatch = this.parseIfMatch(headers);
+      if (ifMatch === null) {
+        return this.invalidIfMatch();
+      }
+      const experience = this.experiences.find((item) => item.id === addBlockMatch[1]);
+      if (!experience) {
+        return fail(404, 'not_found', 'Experience not found.');
+      }
+      if (experience.draft_version !== ifMatch) {
+        return this.staleDraft(experience);
+      }
+      const payload = asRecord(body);
+      if (Object.keys(payload).some((key) => key !== 'type' && key !== 'config')) {
+        return validationFail([
+          { loc: ['body'], msg: 'Unexpected field.', type: 'extra_forbidden' },
+        ]);
+      }
+      const type = typeof payload.type === 'string' ? payload.type : '';
+      const validation = validateMockBlock(type, payload.config);
+      if (Array.isArray(validation)) {
+        return fail(422, 'validation_error', 'Block configuration is invalid.', {
+          errors: validation,
+        });
+      }
+      const block = {
+        id: this.nextId('blk'),
+        type: type as BlockType,
+        position: experience.blocks.length,
+        config: validation,
+      } as Block;
+      experience.blocks.push(block);
+      this.bumpDraft(experience);
+      return ok(this.draft(experience), 201);
+    }
+
+    const publishMatch = /^\/api\/v1\/experiences\/([^/]+)\/publish$/.exec(path);
+    if (publishMatch && method === 'POST') {
+      if (!this.user) {
+        return fail(401, 'unauthenticated', 'You need to log in.');
+      }
+      const ifMatch = this.parseIfMatch(headers);
+      if (ifMatch === null) {
+        return this.invalidIfMatch();
+      }
+      const experience = this.experiences.find((item) => item.id === publishMatch[1]);
+      if (!experience) {
+        return fail(404, 'not_found', 'Experience not found.');
+      }
+      if (experience.draft_version !== ifMatch) {
+        return this.staleDraft(experience);
+      }
+      if (experience.blocks.length === 0) {
+        return validationFail([
+          {
+            loc: ['body', 'blocks'],
+            msg: 'Add at least one block before publishing.',
+            type: 'value_error',
+          },
+        ]);
+      }
+      const errors: ValidationIssue[] = [];
+      experience.blocks.forEach((block, index) => {
+        const validation = validateMockBlock(block.type, block.config);
+        if (Array.isArray(validation)) {
+          for (const issue of validation) {
+            errors.push({
+              ...issue,
+              loc: ['body', 'blocks', index, 'config', ...issue.loc.slice(2)],
+            });
+          }
+        }
+      });
+      if (errors.length > 0) {
+        return fail(422, 'validation_error', 'Block configuration is invalid.', { errors });
+      }
+      const snapshot: PublishedSnapshot = {
+        title: experience.title,
+        description: experience.description,
+        blocks: experience.blocks.map((block, index) => ({
+          ...this.clone(block),
+          position: index,
+        })),
+      };
+      const now = this.nextTimestamp();
+      experience.published_snapshot = snapshot;
+      experience.published_revision += 1;
+      experience.published_at = now;
+      experience.draft_version += 1;
+      experience.updated_at = now;
+      return ok(this.draft(experience));
+    }
+
+    const blockMatch = /^\/api\/v1\/blocks\/([^/]+)$/.exec(path);
+    if (blockMatch) {
+      if (!this.user) {
+        return fail(401, 'unauthenticated', 'You need to log in.');
+      }
+      if (method === 'PATCH') {
+        const ifMatch = this.parseIfMatch(headers);
+        if (ifMatch === null) {
+          return this.invalidIfMatch();
+        }
+        const found = this.findBlock(blockMatch[1]);
+        if (!found || !this.user) {
+          return fail(404, 'not_found', 'Block not found.');
+        }
+        const { experience, block } = found;
+        if (experience.draft_version !== ifMatch) {
+          return this.staleDraft(experience);
+        }
+        const payload = asRecord(body);
+        if (
+          Object.keys(payload).some((key) => key !== 'config') ||
+          !Object.prototype.hasOwnProperty.call(payload, 'config')
+        ) {
+          return validationFail([
+            { loc: ['body'], msg: 'Provide only config.', type: 'value_error' },
+          ]);
+        }
+        const validation = validateMockBlock(block.type, payload.config);
+        if (Array.isArray(validation)) {
+          return fail(422, 'validation_error', 'Block configuration is invalid.', {
+            errors: validation,
+          });
+        }
+        block.config = validation;
+        this.bumpDraft(experience);
+        return ok(this.draft(experience));
+      }
+      if (method === 'DELETE') {
+        const ifMatch = this.parseIfMatch(headers);
+        if (ifMatch === null) {
+          return this.invalidIfMatch();
+        }
+        const found = this.findBlock(blockMatch[1]);
+        if (!found) {
+          return fail(404, 'not_found', 'Block not found.');
+        }
+        const { experience } = found;
+        if (experience.draft_version !== ifMatch) {
+          return this.staleDraft(experience);
+        }
+        experience.blocks = experience.blocks
+          .filter((block) => block.id !== blockMatch[1])
+          .map((block, index) => ({ ...block, position: index }));
+        this.bumpDraft(experience);
+        return ok(this.draft(experience));
+      }
     }
 
     const itemMatch = /^\/api\/v1\/experiences\/([^/]+)$/.exec(path);
@@ -385,22 +715,15 @@ export class MockApi {
         ) {
           return fail(422, 'validation_error', 'Request validation failed.');
         }
-        const ifMatch = headers['if-match'];
-        const match = ifMatch ? /^\s*"?(\d+)"?\s*$/.exec(ifMatch) : null;
-        if (!match) {
-          return fail(
-            400,
-            'invalid_if_match',
-            'If-Match header with the current draft version is required.',
-          );
+        const ifMatch = this.parseIfMatch(headers);
+        if (ifMatch === null) {
+          return this.invalidIfMatch();
         }
         if (!experience) {
           return fail(404, 'not_found', 'Experience not found.');
         }
-        if (experience.draft_version !== Number(match[1])) {
-          return fail(409, 'stale_draft', 'This experience was changed by another request.', {
-            current: this.draft(experience),
-          });
+        if (experience.draft_version !== ifMatch) {
+          return this.staleDraft(experience);
         }
         if (hasTitle) {
           experience.title = title;
@@ -408,8 +731,7 @@ export class MockApi {
         if (hasDescription) {
           experience.description = description;
         }
-        experience.draft_version += 1;
-        experience.updated_at = this.nextTimestamp();
+        this.bumpDraft(experience);
         return ok(this.draft(experience));
       }
 

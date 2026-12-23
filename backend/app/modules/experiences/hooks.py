@@ -1,26 +1,22 @@
 """Milestone hooks for behaviour whose tables arrive in later milestones.
 
-M1 owns only ``users``, ``user_sessions`` and ``experiences``. Two M1
-operations depend on tables created later:
-
-* ``POST /experiences/{id}/duplicate`` must copy draft blocks.
-  ``experience_blocks`` arrives in M2, so :func:`copy_draft_blocks` is a no-op
-  in M1. M2 replaces the body with the block-copy query and adds block-copy
-  tests.
-* ``DELETE /experiences/{id}`` must return 409 ``active_session_exists`` while
-  a ``lobby``, ``live`` or ``paused`` session references the experience.
-  ``sessions`` arrives in M3, so :func:`assert_no_active_sessions` allows the
-  delete in M1. M3 replaces the body with the active-session query (raising
-  ``AppError(409, "active_session_exists", ...)``) and adds blocked/allowed
-  tests.
+M2 owns ``experience_blocks``, so :func:`copy_draft_blocks` now copies draft
+blocks into the duplicate with fresh block IDs. The ``sessions`` table still
+arrives in M3, so :func:`assert_no_active_sessions` remains a no-op until then.
 
 Both hooks run inside the caller's ``write_tx`` transaction and receive its
-connection, so the later implementations need no route changes.
+connection, so later implementations need no route changes.
 """
 
 from __future__ import annotations
 
+import uuid
+
+from sqlalchemy import insert, select
 from sqlalchemy.ext.asyncio import AsyncConnection
+
+from app.core.time import utc_now_iso
+from app.schema import experience_blocks
 
 
 async def copy_draft_blocks(
@@ -28,8 +24,26 @@ async def copy_draft_blocks(
     source_experience_id: str,
     target_experience_id: str,
 ) -> None:
-    """Copy ``source`` draft blocks into ``target`` (no-op until M2)."""
-    return None
+    """Copy ``source`` draft blocks into ``target`` with new IDs, preserving order."""
+    result = await conn.execute(
+        select(experience_blocks)
+        .where(experience_blocks.c.experience_id == source_experience_id)
+        .order_by(experience_blocks.c.position.asc())
+    )
+    rows = result.mappings().all()
+    now = utc_now_iso()
+    for position, row in enumerate(rows):
+        await conn.execute(
+            insert(experience_blocks).values(
+                id=str(uuid.uuid4()),
+                experience_id=target_experience_id,
+                position=position,
+                type=str(row["type"]),
+                config=row["config"],
+                created_at=now,
+                updated_at=now,
+            )
+        )
 
 
 async def assert_no_active_sessions(conn: AsyncConnection, experience_id: str) -> None:

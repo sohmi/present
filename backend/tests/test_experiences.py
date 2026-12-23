@@ -1,7 +1,8 @@
-"""M1 tests for owner-scoped experiences, If-Match concurrency and later-milestone hooks."""
+"""M1/M2 tests for owner-scoped experiences, If-Match concurrency and hooks."""
 
 from __future__ import annotations
 
+import json
 import uuid
 from typing import Any
 
@@ -12,15 +13,37 @@ from app.modules.experiences.service import MAX_TITLE_LENGTH
 from fastapi import FastAPI
 from httpx import AsyncClient
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from tests.helpers import (
+    add_block,
+    api_call,
     assert_error,
     create_experience,
     csrf_headers,
     post_json,
     signup,
 )
+
+
+async def _block_rows(engine: AsyncEngine, experience_id: str) -> list[dict[str, Any]]:
+    async def work(conn: Any) -> list[dict[str, Any]]:
+        result = await conn.execute(
+            text(
+                "SELECT id, position, type, config FROM experience_blocks "
+                "WHERE experience_id = :id ORDER BY position"
+            ),
+            {"id": experience_id},
+        )
+        rows: list[dict[str, Any]] = []
+        for row in result.mappings().all():
+            item = dict(row)
+            raw = item["config"]
+            item["config"] = json.loads(raw) if isinstance(raw, str) else raw
+            rows.append(item)
+        return rows
+
+    return await read_tx(engine, work)
 
 
 async def _experience_row(engine: AsyncEngine, experience_id: str) -> dict[str, Any] | None:
@@ -389,76 +412,133 @@ async def test_delete_soft_deletes_and_hides_experience(app: FastAPI, client: As
     assert (await client.get(f"/api/v1/experiences/{keep['id']}")).status_code == 200
 
 
-async def test_duplicate_copies_as_unpublished_draft_and_calls_block_hook(
-    app: FastAPI, client: AsyncClient, monkeypatch: Any
+async def test_duplicate_copies_blocks_with_new_ids_and_leaves_source_untouched(
+    app: FastAPI, client: AsyncClient
 ) -> None:
     await signup(client)
     source = await create_experience(client, title="Workshop", description="Source description")
-    patched = await _patch(client, source["id"], {"title": "Workshop v2"}, if_match="1")
-    assert patched.status_code == 200
 
-    # Simulate a published source row (publishing itself arrives in M2).
-    async def mark_published(conn: Any) -> None:
-        await conn.execute(
-            text(
-                "UPDATE experiences SET published_snapshot = :snapshot, "
-                "published_revision = 2, published_at = :at WHERE id = :id"
-            ),
-            {
-                "snapshot": '{"blocks": []}',
-                "at": "2026-03-01T00:00:00.000000Z",
-                "id": source["id"],
-            },
-        )
+    welcome = {"title": "Hello", "body": "Welcome aboard"}
+    content = {
+        "title": "Agenda",
+        "body": "Today's plan",
+        "image_url": "https://example.com/agenda.png",
+    }
+    poll = {"question": "Ready?", "options": ["Yes", "No"]}
 
-    await write_tx(app.state.engine, mark_published)
+    res = await add_block(client, source["id"], if_match=1, block_type="welcome", config=welcome)
+    assert res.status_code == 201, res.text
+    res = await add_block(client, source["id"], if_match=2, block_type="content", config=content)
+    assert res.status_code == 201, res.text
+    res = await add_block(client, source["id"], if_match=3, block_type="poll", config=poll)
+    assert res.status_code == 201, res.text
 
-    calls: list[tuple[Any, str, str]] = []
-    original_copy = hooks.copy_draft_blocks
-
-    async def recording_copy(conn: Any, source_id: str, target_id: str) -> None:
-        calls.append((conn, source_id, target_id))
-
-    monkeypatch.setattr(hooks, "copy_draft_blocks", recording_copy)
+    original = res.json()
+    original_ids = [block["id"] for block in original["blocks"]]
+    # Non-trivial order: poll, welcome, content.
+    reordered = await api_call(
+        client,
+        "PUT",
+        f"/api/v1/experiences/{source['id']}/blocks/order",
+        if_match=4,
+        json_body={"block_ids": [original_ids[2], original_ids[0], original_ids[1]]},
+    )
+    assert reordered.status_code == 200, reordered.text
+    published_res = await api_call(
+        client, "POST", f"/api/v1/experiences/{source['id']}/publish", if_match=5
+    )
+    assert published_res.status_code == 200, published_res.text
+    source_draft = published_res.json()
+    assert source_draft["draft_version"] == 6
+    assert source_draft["published_revision"] == 1
+    source_blocks = source_draft["blocks"]
+    source_snapshot = source_draft["published_snapshot"]
+    assert [block["type"] for block in source_blocks] == ["poll", "welcome", "content"]
+    source_row_before = await _experience_row(app.state.engine, source["id"])
+    assert source_row_before is not None
 
     response = await post_json(client, f"/api/v1/experiences/{source['id']}/duplicate", {})
     assert response.status_code == 201, response.text
     copy = response.json()
     assert copy["id"] != source["id"]
     assert len(copy["id"]) == 36
-    assert copy["title"] == "Copy of Workshop v2"
+    assert copy["title"] == "Copy of Workshop"
     assert copy["description"] == "Source description"
     assert copy["draft_version"] == 1
     assert copy["published_revision"] == 0
     assert copy["published_at"] is None
-    assert copy["blocks"] == []
-    assert len(calls) == 1
-    conn, called_source, called_target = calls[0]
-    assert isinstance(conn, AsyncConnection)
-    assert called_source == source["id"]
-    assert called_target == copy["id"]
+    assert copy["published_snapshot"] is None
+    assert [block["type"] for block in copy["blocks"]] == ["poll", "welcome", "content"]
+    assert [block["position"] for block in copy["blocks"]] == [0, 1, 2]
+    original_ids_set = {block["id"] for block in source_blocks}
+    copied_ids = [block["id"] for block in copy["blocks"]]
+    assert len(set(copied_ids)) == 3
+    assert original_ids_set.isdisjoint(copied_ids)
+    for source_block, copy_block in zip(source_blocks, copy["blocks"], strict=True):
+        assert len(copy_block["id"]) == 36
+        assert copy_block["id"] != source_block["id"]
+        assert copy_block["type"] == source_block["type"]
+        assert copy_block["config"] == source_block["config"]
 
-    source_row = await _experience_row(app.state.engine, source["id"])
+    source_rows = await _block_rows(app.state.engine, source["id"])
+    copy_rows = await _block_rows(app.state.engine, copy["id"])
+    assert [(row["type"], row["config"]) for row in copy_rows] == [
+        (row["type"], row["config"]) for row in source_rows
+    ]
+    assert {row["id"] for row in copy_rows}.isdisjoint({row["id"] for row in source_rows})
+    assert [row["position"] for row in copy_rows] == [0, 1, 2]
+
+    # Duplicating does not touch the source row, its blocks or its published snapshot.
+    source_row_after = await _experience_row(app.state.engine, source["id"])
+    assert source_row_after is not None
+    for column in (
+        "title",
+        "description",
+        "draft_version",
+        "published_snapshot",
+        "published_revision",
+        "published_at",
+        "updated_at",
+    ):
+        assert source_row_after[column] == source_row_before[column], column
+    assert await _block_rows(app.state.engine, source["id"]) == source_rows
+
     copy_row = await _experience_row(app.state.engine, copy["id"])
-    assert source_row is not None and copy_row is not None
-    assert source_row["draft_version"] == 2
-    assert source_row["title"] == "Workshop v2"
-    assert source_row["published_revision"] == 2
-    assert source_row["published_snapshot"] == '{"blocks": []}'
+    assert copy_row is not None
     assert copy_row["draft_version"] == 1
     assert copy_row["published_snapshot"] is None
     assert copy_row["published_revision"] == 0
     assert copy_row["published_at"] is None
     assert copy_row["deleted_at"] is None
-    assert copy_row["owner_id"] == source_row["owner_id"]
+    assert copy_row["owner_id"] == source_row_after["owner_id"]
 
-    # Editing the copy leaves the source untouched.
-    edited_copy = await _patch(client, copy["id"], {"title": "Copy renamed"}, if_match="1")
-    assert edited_copy.status_code == 200
-    assert edited_copy.json()["draft_version"] == 2
-    assert (await client.get(f"/api/v1/experiences/{source['id']}")).json()["title"] == (
-        "Workshop v2"
+    # Editing the copy's poll leaves the source's draft and snapshot untouched.
+    copy_poll = copy["blocks"][0]
+    edited_copy = await api_call(
+        client,
+        "PATCH",
+        f"/api/v1/blocks/{copy_poll['id']}",
+        if_match=1,
+        json_body={"config": {"question": "Copy question?", "options": ["A", "B"]}},
     )
+    assert edited_copy.status_code == 200, edited_copy.text
+    assert edited_copy.json()["draft_version"] == 2
+    source_after_edit = (await client.get(f"/api/v1/experiences/{source['id']}")).json()
+    assert source_after_edit["draft_version"] == 6
+    assert source_after_edit["blocks"] == source_blocks
+    assert source_after_edit["published_snapshot"] == source_snapshot
+    copy_after_edit = (await client.get(f"/api/v1/experiences/{copy['id']}")).json()
+    assert copy_after_edit["blocks"][0]["config"] == {
+        "question": "Copy question?",
+        "options": ["A", "B"],
+    }
+
+    # A copy of an unpublished source has no snapshot either.
+    fresh = await create_experience(client, title="Fresh")
+    fresh_copy = await post_json(client, f"/api/v1/experiences/{fresh['id']}/duplicate", {})
+    assert fresh_copy.status_code == 201
+    assert fresh_copy.json()["published_snapshot"] is None
+    assert fresh_copy.json()["blocks"] == []
 
     # Long titles are truncated so the copy title still fits the column limit.
     long_title = "T" * MAX_TITLE_LENGTH
@@ -473,7 +553,6 @@ async def test_duplicate_copies_as_unpublished_draft_and_calls_block_hook(
     await client.delete(f"/api/v1/experiences/{source['id']}", headers=await csrf_headers(client))
     gone = await post_json(client, f"/api/v1/experiences/{source['id']}/duplicate", {})
     assert_error(gone, 404, "not_found")
-    monkeypatch.setattr(hooks, "copy_draft_blocks", original_copy)
 
 
 async def test_delete_checks_active_sessions_hook(

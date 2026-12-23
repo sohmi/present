@@ -1,4 +1,4 @@
-"""Small API helpers shared by M1 tests."""
+"""Small API helpers shared by M1/M2 tests."""
 
 from __future__ import annotations
 
@@ -26,6 +26,45 @@ async def post_json(
 ) -> Response:
     headers = {**(kwargs.pop("headers", None) or {}), **await csrf_headers(client)}
     return await client.post(url, json=payload, headers=headers, **kwargs)
+
+
+async def api_call(
+    client: AsyncClient,
+    method: str,
+    url: str,
+    *,
+    if_match: str | int | None = None,
+    json_body: dict[str, Any] | None = None,
+    headers: dict[str, str] | None = None,
+    include_csrf: bool = True,
+) -> Response:
+    """Call the API with optional CSRF/If-Match headers and an optional JSON body."""
+    merged: dict[str, str] = dict(headers or {})
+    if include_csrf:
+        merged.update(await csrf_headers(client))
+    if if_match is not None:
+        merged["If-Match"] = str(if_match)
+    kwargs: dict[str, Any] = {"headers": merged}
+    if json_body is not None:
+        kwargs["json"] = json_body
+    return await client.request(method, url, **kwargs)
+
+
+async def add_block(
+    client: AsyncClient,
+    experience_id: str,
+    *,
+    if_match: str | int,
+    block_type: str,
+    config: dict[str, Any],
+) -> Response:
+    return await api_call(
+        client,
+        "POST",
+        f"/api/v1/experiences/{experience_id}/blocks",
+        if_match=if_match,
+        json_body={"type": block_type, "config": config},
+    )
 
 
 async def signup(

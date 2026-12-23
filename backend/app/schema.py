@@ -1,13 +1,25 @@
 """SQLAlchemy Core table definitions for the tables that exist so far.
 
-``alembic/env.py`` uses :data:`metadata` as ``target_metadata``. M1 owns only
-``users``, ``user_sessions`` and ``experiences``; later milestones add their own
-tables and migrations.
+``alembic/env.py`` uses :data:`metadata` as ``target_metadata``. M1 owns
+``users``, ``user_sessions`` and ``experiences``; M2 adds ``experience_blocks``.
+Later milestones add their own tables and migrations.
 """
 
 from __future__ import annotations
 
-from sqlalchemy import JSON, Column, ForeignKey, Index, Integer, MetaData, String, Table, Text
+from sqlalchemy import (
+    JSON,
+    CheckConstraint,
+    Column,
+    ForeignKey,
+    Index,
+    Integer,
+    MetaData,
+    String,
+    Table,
+    Text,
+    UniqueConstraint,
+)
 
 metadata = MetaData()
 
@@ -53,4 +65,35 @@ Index(
     experiences.c.owner_id,
     experiences.c.updated_at,
     sqlite_where=experiences.c.deleted_at.is_(None),
+)
+
+experience_blocks = Table(
+    "experience_blocks",
+    metadata,
+    Column("id", String(36), primary_key=True),
+    Column(
+        "experience_id",
+        String(36),
+        ForeignKey("experiences.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("position", Integer, nullable=False),
+    Column("type", String(16), nullable=False),
+    Column("config", JSON(none_as_null=True), nullable=False),
+    Column("created_at", String(32), nullable=False),
+    Column("updated_at", String(32), nullable=False),
+    UniqueConstraint(
+        "experience_id",
+        "position",
+        name="uq_experience_blocks_experience_position",
+    ),
+    CheckConstraint(
+        "type IN ('welcome', 'content', 'poll')",
+        name="ck_experience_blocks_type",
+    ),
+)
+Index(
+    "ix_experience_blocks_experience_position",
+    experience_blocks.c.experience_id,
+    experience_blocks.c.position,
 )

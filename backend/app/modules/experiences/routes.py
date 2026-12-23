@@ -1,4 +1,4 @@
-"""Owner-scoped experience routes under ``/api/v1/experiences``."""
+"""Owner-scoped experience and block routes under ``/api/v1``."""
 
 from __future__ import annotations
 
@@ -8,6 +8,9 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.modules.auth.service import SESSION_COOKIE
 from app.modules.experiences import service
 from app.modules.experiences.schemas import (
+    BlockCreateIn,
+    BlockOrderIn,
+    BlockUpdateIn,
     ExperienceCreateIn,
     ExperienceDeletedOut,
     ExperienceDraftOut,
@@ -17,6 +20,7 @@ from app.modules.experiences.schemas import (
 )
 
 router = APIRouter(prefix="/experiences", tags=["experiences"])
+blocks_router = APIRouter(prefix="/blocks", tags=["experiences"])
 
 
 def _engine(request: Request) -> AsyncEngine:
@@ -75,4 +79,69 @@ async def delete_experience(experience_id: str, request: Request) -> ExperienceD
 @router.post("/{experience_id}/duplicate", status_code=201, response_model=ExperienceDraftOut)
 async def duplicate_experience(experience_id: str, request: Request) -> ExperienceDraftOut:
     draft = await service.duplicate_experience(_engine(request), _token(request), experience_id)
+    return ExperienceDraftOut(**draft)
+
+
+@router.post("/{experience_id}/blocks", status_code=201, response_model=ExperienceDraftOut)
+async def add_block(
+    experience_id: str, payload: BlockCreateIn, request: Request
+) -> ExperienceDraftOut:
+    draft = await service.add_block(
+        _engine(request),
+        _token(request),
+        experience_id,
+        if_match=request.headers.get("if-match"),
+        block_type=payload.type,
+        config=payload.config,
+    )
+    return ExperienceDraftOut(**draft)
+
+
+@router.put("/{experience_id}/blocks/order", response_model=ExperienceDraftOut)
+async def reorder_blocks(
+    experience_id: str, payload: BlockOrderIn, request: Request
+) -> ExperienceDraftOut:
+    draft = await service.reorder_blocks(
+        _engine(request),
+        _token(request),
+        experience_id,
+        if_match=request.headers.get("if-match"),
+        block_ids=payload.block_ids,
+    )
+    return ExperienceDraftOut(**draft)
+
+
+@router.post("/{experience_id}/publish", response_model=ExperienceDraftOut)
+async def publish_experience(experience_id: str, request: Request) -> ExperienceDraftOut:
+    draft = await service.publish_experience(
+        _engine(request),
+        _token(request),
+        experience_id,
+        if_match=request.headers.get("if-match"),
+    )
+    return ExperienceDraftOut(**draft)
+
+
+@blocks_router.patch("/{block_id}", response_model=ExperienceDraftOut)
+async def update_block(
+    block_id: str, payload: BlockUpdateIn, request: Request
+) -> ExperienceDraftOut:
+    draft = await service.update_block(
+        _engine(request),
+        _token(request),
+        block_id,
+        if_match=request.headers.get("if-match"),
+        config=payload.config,
+    )
+    return ExperienceDraftOut(**draft)
+
+
+@blocks_router.delete("/{block_id}", response_model=ExperienceDraftOut)
+async def delete_block(block_id: str, request: Request) -> ExperienceDraftOut:
+    draft = await service.delete_block(
+        _engine(request),
+        _token(request),
+        block_id,
+        if_match=request.headers.get("if-match"),
+    )
     return ExperienceDraftOut(**draft)
