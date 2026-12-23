@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from app.db import read_tx, write_tx
+from app.modules.experiences import service as experiences_service
 from fastapi import FastAPI
 from httpx import AsyncClient, Response
 from sqlalchemy import text
@@ -738,7 +739,10 @@ async def _second_session_for_same_host(client: AsyncClient, client_factory: Any
 
 
 async def test_concurrent_block_edits_with_same_if_match_exactly_one_wins(
-    app: FastAPI, client: AsyncClient, client_factory: Any
+    app: FastAPI,
+    client: AsyncClient,
+    client_factory: Any,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await signup(client)
     other = await _second_session_for_same_host(client, client_factory)
@@ -760,21 +764,67 @@ async def test_concurrent_block_edits_with_same_if_match_exactly_one_wins(
             headers={**csrf, "If-Match": str(version)},
         )
 
-    first, second = await asyncio.gather(
-        edit(client, headers_a, "Tab A"),
-        edit(other, headers_b, "Tab B"),
-    )
-    responses = [first, second]
-    assert sorted(response.status_code for response in responses) == [200, 409]
+    # Test-only instrumentation makes the overlap deterministic instead of relying
+    # on asyncio.gather timing. Request A is paused inside its write transaction
+    # after passing the version check and before its conditional update, holding
+    # SQLite's IMMEDIATE write lock. Request B, carrying the same If-Match, is then
+    # started and must genuinely contend for the write transaction rather than run
+    # after A has already returned.
+    real_write_tx = experiences_service.write_tx
+    real_bump_experience = experiences_service._bump_experience
+    first_inside_write = asyncio.Event()
+    second_at_write = asyncio.Event()
+    release_first_write = asyncio.Event()
+    write_attempts = 0
+    first_paused = False
 
-    winner = next(response for response in responses if response.status_code == 200).json()
-    loser = next(response for response in responses if response.status_code == 409)
-    error = assert_error(loser, 409, "stale_draft")
-    winning_config = winner["blocks"][0]["config"]
-    assert winning_config in (
-        {"title": "Tab A", "body": "from Tab A"},
-        {"title": "Tab B", "body": "from Tab B"},
-    )
+    async def tracked_write_tx(engine: AsyncEngine, work: Any, **kwargs: Any) -> Any:
+        nonlocal write_attempts
+        write_attempts += 1
+        if write_attempts == 2:
+            second_at_write.set()
+        return await real_write_tx(engine, work, **kwargs)
+
+    async def gated_bump_experience(conn: Any, **kwargs: Any) -> None:
+        nonlocal first_paused
+        if not first_paused:
+            first_paused = True
+            first_inside_write.set()
+            await release_first_write.wait()
+        await real_bump_experience(conn, **kwargs)
+
+    monkeypatch.setattr(experiences_service, "write_tx", tracked_write_tx)
+    monkeypatch.setattr(experiences_service, "_bump_experience", gated_bump_experience)
+
+    first_task = asyncio.create_task(edit(client, headers_a, "Tab A"))
+    second_task: asyncio.Task[Response] | None = None
+    second_blocked_while_first_held_lock = False
+    try:
+        await asyncio.wait_for(first_inside_write.wait(), timeout=5)
+        assert not first_task.done()
+        second_task = asyncio.create_task(edit(other, headers_b, "Tab B"))
+        await asyncio.wait_for(second_at_write.wait(), timeout=5)
+        # B has reached write_tx and must stay pending while A holds the lock.
+        await asyncio.sleep(0.1)
+        second_blocked_while_first_held_lock = not second_task.done()
+    finally:
+        release_first_write.set()
+    first = await first_task
+    assert second_task is not None
+    second = await second_task
+    assert second_blocked_while_first_held_lock, "second write did not contend for the lock"
+
+    # Both requests carried the same If-Match; A acquired the lock first and wins,
+    # while B waits for A to commit, then fails the stale-version check.
+    assert first.request.headers["if-match"] == str(version)
+    assert second.request.headers["if-match"] == str(version)
+    assert first.status_code == 200, first.text
+    assert second.status_code == 409, second.text
+
+    winner = first.json()
+    error = assert_error(second, 409, "stale_draft")
+    winning_config = {"title": "Tab A", "body": "from Tab A"}
+    assert winner["blocks"][0]["config"] == winning_config
     assert winner["draft_version"] == version + 1
     assert winner["published_revision"] == 0
 
