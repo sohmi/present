@@ -50,6 +50,7 @@ class SocketConnection:
         self._pending: dict[str, Any] | None = None
         self._wake = asyncio.Event()
         self._stopped = False
+        self.failing = False
         self.task: asyncio.Task[None] | None = None
 
     @property
@@ -103,6 +104,7 @@ class SocketConnection:
                     self.session_id,
                     self.role,
                 )
+                self.failing = True
                 await self.hub.cleanup_failed_socket(self)
                 return
 

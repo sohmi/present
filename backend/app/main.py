@@ -25,6 +25,7 @@ from app.modules.experiences.routes import blocks_router
 from app.modules.experiences.routes import router as experiences_router
 from app.modules.participants.routes import router as participants_router
 from app.modules.realtime.hub import RealtimeHub
+from app.modules.realtime.routes import ws_router
 from app.modules.sessions.routes import router as sessions_router
 
 FRONTEND_DIST_DIR = PROJECT_ROOT / "frontend" / "dist"
@@ -104,6 +105,7 @@ def create_app(
     api_v1.include_router(sessions_router)
     api_v1.include_router(participants_router)
     app.include_router(api_v1)
+    app.include_router(ws_router)
 
     _attach_spa(app, frontend_dist_dir or FRONTEND_DIST_DIR)
     return app

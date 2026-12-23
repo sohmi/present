@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Awaitable, Callable
+import asyncio
+import contextlib
+import socket
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterator
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
 import pytest
 import pytest_asyncio
+import uvicorn
 from alembic import command
 from alembic.config import Config
 from app.config import Settings
@@ -16,6 +21,54 @@ from fastapi import FastAPI
 from httpx import ASGITransport, AsyncClient
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+
+@dataclass(frozen=True)
+class LiveServer:
+    app: FastAPI
+    base_url: str
+    ws_base_url: str
+    port: int
+
+
+class _TestUvicornServer(uvicorn.Server):
+    """Uvicorn server without process signal handlers (runs inside pytest's loop)."""
+
+    @contextlib.contextmanager
+    def capture_signals(self) -> Iterator[None]:
+        yield
+
+
+@pytest_asyncio.fixture
+async def live_server(app: FastAPI) -> AsyncIterator[LiveServer]:
+    """Serve the already-running app on an ephemeral localhost port for real WS tests."""
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", 0))
+    port = int(sock.getsockname()[1])
+    sock.listen(128)
+    sock.setblocking(False)
+    config = uvicorn.Config(app, log_level="warning", lifespan="off")
+    server = _TestUvicornServer(config)
+    task = asyncio.create_task(server.serve(sockets=[sock]))
+    while not server.started:
+        if task.done():
+            task.result()
+            raise RuntimeError("uvicorn failed to start")
+        await asyncio.sleep(0.01)
+    try:
+        yield LiveServer(
+            app=app,
+            base_url=f"http://127.0.0.1:{port}",
+            ws_base_url=f"ws://127.0.0.1:{port}",
+            port=port,
+        )
+    finally:
+        server.should_exit = True
+        with contextlib.suppress(Exception):
+            await asyncio.wait_for(task, timeout=5.0)
+        with contextlib.suppress(Exception):
+            sock.close()
 
 
 @pytest.fixture
