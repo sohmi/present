@@ -83,3 +83,129 @@ def test_alembic_upgrade_head_and_downgrade_base(
     with sqlite3.connect(db_path) as conn:
         assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == []
         assert _tables(conn) == {"alembic_version"}
+
+
+def test_upgrade_from_m1_preserves_existing_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "m1-to-m2.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db_path.as_posix()}")
+    config = Config(str(BACKEND_DIR / "alembic.ini"))
+
+    # Start at the M1 revision and seed representative M1 rows.
+    command.upgrade(config, M1_REVISION)
+    host_id = "11111111-1111-1111-1111-111111111111"
+    session_id = "22222222-2222-2222-2222-222222222222"
+    active_id = "33333333-3333-3333-3333-333333333333"
+    deleted_id = "44444444-4444-4444-4444-444444444444"
+    created_at = "2026-12-20T10:00:00.000000Z"
+    updated_at = "2026-12-21T11:30:00.000000Z"
+    expires_at = "2027-01-19T10:00:00.000000Z"
+    deleted_at = "2026-12-22T09:15:00.000000Z"
+    password_hash = "$argon2id$v=19$m=65536,t=3,p=4$legacy-hash"
+    token_hash = "a" * 64
+
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT INTO users (id, email, password_hash, display_name, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (host_id, "legacy@example.com", password_hash, "Legacy Host", created_at),
+        )
+        conn.execute(
+            "INSERT INTO user_sessions "
+            "(id, user_id, token_hash, expires_at, created_at, last_seen_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (session_id, host_id, token_hash, expires_at, created_at, updated_at),
+        )
+        conn.execute(
+            "INSERT INTO experiences "
+            "(id, owner_id, title, description, draft_version, published_snapshot, "
+            "published_revision, published_at, deleted_at, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                active_id,
+                host_id,
+                "M1 launch warmup",
+                "Keep this description — unicode survives",
+                4,
+                None,
+                0,
+                None,
+                None,
+                created_at,
+                updated_at,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO experiences "
+            "(id, owner_id, title, description, draft_version, published_snapshot, "
+            "published_revision, published_at, deleted_at, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                deleted_id,
+                host_id,
+                "Soft-deleted M1 draft",
+                "",
+                2,
+                None,
+                0,
+                None,
+                deleted_at,
+                created_at,
+                deleted_at,
+            ),
+        )
+        conn.commit()
+        before = {
+            table: conn.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()
+            for table in sorted(M1_TABLES)
+        }
+        assert len(before["users"]) == 1
+        assert len(before["user_sessions"]) == 1
+        assert len(before["experiences"]) == 2
+
+    # Upgrade to M2 (0003) and assert every M1 row is byte-for-byte intact.
+    command.upgrade(config, EXPECTED_HEAD)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
+            (EXPECTED_HEAD,)
+        ]
+        assert _tables(conn) >= M1_TABLES | M2_TABLES | {"alembic_version"}
+        after = {
+            table: conn.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()
+            for table in sorted(M1_TABLES)
+        }
+        assert after == before
+        assert conn.execute("SELECT COUNT(*) FROM experience_blocks").fetchone() == (0,)
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+        # The new M2 table accepts a block referencing a pre-existing M1 experience.
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute(
+            "INSERT INTO experience_blocks "
+            "(id, experience_id, position, type, config, created_at, updated_at) "
+            "VALUES (?, ?, 0, 'welcome', ?, ?, ?)",
+            (
+                "55555555-5555-5555-5555-555555555555",
+                active_id,
+                '{"title": "Post-upgrade", "body": "M1 parent row survives"}',
+                created_at,
+                updated_at,
+            ),
+        )
+        conn.commit()
+        block = conn.execute(
+            "SELECT experience_id, position, type, config FROM experience_blocks"
+        ).fetchall()
+        assert block == [
+            (
+                active_id,
+                0,
+                "welcome",
+                '{"title": "Post-upgrade", "body": "M1 parent row survives"}',
+            )
+        ]
+        assert conn.execute(
+            "SELECT COUNT(*) FROM experiences WHERE id = ?", (active_id,)
+        ).fetchone() == (1,)
