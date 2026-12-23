@@ -7,13 +7,10 @@ import { routes } from '../router';
 
 export function renderApp(initialEntries: string[] = ['/']) {
   const queryClient = createQueryClient();
-  const router = createMemoryRouter(routes, {
-    initialEntries,
-    future: { v7_relativeSplatPath: true },
-  });
+  const router = createMemoryRouter(routes, { initialEntries });
   const view = render(
     <QueryClientProvider client={queryClient}>
-      <RouterProvider router={router} future={{ v7_startTransition: true }} />
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   );
   return { ...view, router, queryClient };
