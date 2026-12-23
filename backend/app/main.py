@@ -23,6 +23,9 @@ from app.db import create_db_engine, read_tx
 from app.modules.auth.routes import router as auth_router
 from app.modules.experiences.routes import blocks_router
 from app.modules.experiences.routes import router as experiences_router
+from app.modules.participants.routes import router as participants_router
+from app.modules.realtime.hub import RealtimeHub
+from app.modules.sessions.routes import router as sessions_router
 
 FRONTEND_DIST_DIR = PROJECT_ROOT / "frontend" / "dist"
 
@@ -32,9 +35,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
     engine = create_db_engine(settings.database_url)
     app.state.engine = engine
+    app.state.realtime = RealtimeHub(engine, public_app_url=settings.public_app_url)
     try:
         yield
     finally:
+        await app.state.realtime.close_all()
         await engine.dispose()
 
 
@@ -96,6 +101,8 @@ def create_app(
     api_v1.include_router(auth_router)
     api_v1.include_router(experiences_router)
     api_v1.include_router(blocks_router)
+    api_v1.include_router(sessions_router)
+    api_v1.include_router(participants_router)
     app.include_router(api_v1)
 
     _attach_spa(app, frontend_dist_dir or FRONTEND_DIST_DIR)

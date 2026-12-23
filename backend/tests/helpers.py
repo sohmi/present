@@ -100,6 +100,58 @@ async def create_experience(
     return body
 
 
+WELCOME_CONFIG: dict[str, Any] = {"title": "Welcome", "body": "Hello there"}
+CONTENT_CONFIG: dict[str, Any] = {
+    "title": "Agenda",
+    "body": "What we will do",
+    "image_url": None,
+}
+POLL_CONFIG: dict[str, Any] = {"question": "Which colour?", "options": ["Coral", "Green", "Blue"]}
+DEFAULT_BLOCKS: list[tuple[str, dict[str, Any]]] = [
+    ("welcome", WELCOME_CONFIG),
+    ("content", CONTENT_CONFIG),
+    ("poll", POLL_CONFIG),
+]
+
+
+async def create_published_experience(
+    client: AsyncClient,
+    *,
+    title: str = "Team Warmup",
+    blocks: list[tuple[str, dict[str, Any]]] | None = None,
+) -> dict[str, Any]:
+    """Create an experience with the given blocks and publish it."""
+    draft = await create_experience(client, title=title)
+    experience_id = draft["id"]
+    version = draft["draft_version"]
+    for block_type, config in DEFAULT_BLOCKS if blocks is None else blocks:
+        added = await add_block(
+            client,
+            experience_id,
+            if_match=version,
+            block_type=block_type,
+            config=config,
+        )
+        assert added.status_code == 201, added.text
+        version = added.json()["draft_version"]
+    published = await api_call(
+        client,
+        "POST",
+        f"/api/v1/experiences/{experience_id}/publish",
+        if_match=version,
+    )
+    assert published.status_code == 200, published.text
+    body: dict[str, Any] = published.json()
+    return body
+
+
+async def launch_session(client: AsyncClient, experience_id: str) -> dict[str, Any]:
+    response = await post_json(client, "/api/v1/sessions", {"experience_id": experience_id})
+    assert response.status_code == 201, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
 def assert_error(response: Response, status: int, code: str) -> dict[str, Any]:
     """Assert the response is the plan's error envelope and return the ``error`` object."""
     assert response.status_code == status, response.text
