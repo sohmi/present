@@ -97,5 +97,6 @@ async def control_session(
         session_id,
         host_state=mutation.host_state,
         public_state=mutation.public_state,
+        own_submissions=mutation.own_submissions,
     )
     return hub.decorate_host_state(mutation.host_state, session_id)

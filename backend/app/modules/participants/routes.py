@@ -62,6 +62,7 @@ async def join(payload: JoinIn, request: Request, response: Response) -> dict[st
         result.session_id,
         host_state=result.host_state,
         public_state=result.public_state,
+        own_submissions=result.own_submissions,
     )
     return {"participant": result.participant, "state": result.state}
 

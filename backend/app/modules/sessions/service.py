@@ -21,14 +21,14 @@ from app.core.time import utc_now_iso
 from app.db import read_tx, write_tx
 from app.modules.auth.service import require_user, resolve_user
 from app.modules.sessions.join_codes import generate_join_code
-from app.modules.sessions.projections import (
-    build_host_state,
-    build_public_state,
-    build_session_summary,
-    join_url,
+from app.modules.sessions.projections import build_session_summary, join_url
+from app.modules.sessions.snapshots import (
+    build_payloads,
+    build_public_for_participant,
+    load_blocks,
 )
 from app.modules.sessions.state_machine import ActionError, apply_action, state_from_rows
-from app.schema import experiences, participants, session_blocks, sessions
+from app.schema import experiences, session_blocks, sessions
 
 ACTIVE_SESSION_STATUSES = ("lobby", "live", "paused")
 _ALL_STATUSES = ("lobby", "live", "paused", "ended")
@@ -42,6 +42,7 @@ class SessionMutation:
     session_id: str
     host_state: dict[str, Any]
     public_state: dict[str, Any]
+    own_submissions: dict[str, dict[str, Any]]
 
 
 async def _load_session(conn: AsyncConnection, session_id: str) -> Any | None:
@@ -57,24 +58,6 @@ async def _load_owned_session(conn: AsyncConnection, session_id: str, host_id: s
     if row is None:
         raise AppError(404, "not_found", "Session not found.")
     return row
-
-
-async def _load_blocks(conn: AsyncConnection, session_id: str) -> list[Any]:
-    result = await conn.execute(
-        select(session_blocks)
-        .where(session_blocks.c.session_id == session_id)
-        .order_by(session_blocks.c.position.asc(), session_blocks.c.block_id.asc())
-    )
-    return list(result.mappings().all())
-
-
-async def _load_participants(conn: AsyncConnection, session_id: str) -> list[Any]:
-    result = await conn.execute(
-        select(participants)
-        .where(participants.c.session_id == session_id)
-        .order_by(participants.c.joined_at.asc(), participants.c.id.asc())
-    )
-    return list(result.mappings().all())
 
 
 async def _allocate_join_code(conn: AsyncConnection) -> str:
@@ -96,26 +79,6 @@ async def _allocate_join_code(conn: AsyncConnection) -> str:
         "Could not allocate a join code; please try again.",
         headers={"Retry-After": "1"},
     )
-
-
-async def _build_payloads(
-    conn: AsyncConnection, session_row: Any, *, public_app_url: str
-) -> tuple[dict[str, Any], dict[str, Any]]:
-    session_id = str(session_row["id"])
-    block_rows = await _load_blocks(conn, session_id)
-    participant_rows = await _load_participants(conn, session_id)
-    host_state = build_host_state(
-        session_row,
-        block_rows,
-        participant_rows,
-        public_app_url=public_app_url,
-    )
-    public_state = build_public_state(
-        session_row,
-        block_rows,
-        public_app_url=public_app_url,
-    )
-    return host_state, public_state
 
 
 async def launch_session(
@@ -207,7 +170,9 @@ async def launch_session(
 
         row = await _load_session(conn, session_id)
         assert row is not None
-        host_state, _public_state = await _build_payloads(conn, row, public_app_url=public_app_url)
+        host_state, _public_state, _own_submissions = await build_payloads(
+            conn, row, public_app_url=public_app_url
+        )
         return host_state
 
     return await write_tx(engine, work)
@@ -247,7 +212,9 @@ async def get_host_state(
     async def work(conn: AsyncConnection) -> dict[str, Any]:
         user = await require_user(conn, token)
         row = await _load_owned_session(conn, session_id, user.id)
-        host_state, _public_state = await _build_payloads(conn, row, public_app_url=public_app_url)
+        host_state, _public_state, _own_submissions = await build_payloads(
+            conn, row, public_app_url=public_app_url
+        )
         return host_state
 
     return await read_tx(engine, work)
@@ -286,7 +253,7 @@ async def control_session(
     async def work(conn: AsyncConnection) -> SessionMutation:
         user = await require_user(conn, token)
         row = await _load_owned_session(conn, session_id, user.id)
-        block_rows = await _load_blocks(conn, session_id)
+        block_rows = await load_blocks(conn, session_id)
         state, block_snapshots = state_from_rows(row, block_rows)
         try:
             result = apply_action(state, block_snapshots, action)
@@ -327,13 +294,14 @@ async def control_session(
 
         updated = await _load_session(conn, session_id)
         assert updated is not None
-        host_state, public_state = await _build_payloads(
+        host_state, public_state, own_submissions = await build_payloads(
             conn, updated, public_app_url=public_app_url
         )
         return SessionMutation(
             session_id=session_id,
             host_state=host_state,
             public_state=public_state,
+            own_submissions=own_submissions,
         )
 
     return await write_tx(engine, work, session_id=session_id)
@@ -351,7 +319,9 @@ async def read_host_state(
         row = await _load_session(conn, session_id)
         if row is None:
             return None
-        host_state, _public_state = await _build_payloads(conn, row, public_app_url=public_app_url)
+        host_state, _public_state, _own_submissions = await build_payloads(
+            conn, row, public_app_url=public_app_url
+        )
         return host_state
 
     return await read_tx(engine, work)
@@ -362,17 +332,23 @@ async def read_public_state(
     session_id: str,
     *,
     public_app_url: str,
+    participant_id: str | None = None,
 ) -> dict[str, Any] | None:
-    """Internal snapshot read for public WebSocket connections."""
+    """Internal snapshot read for public WebSocket connections.
+
+    When ``participant_id`` is given (participant socket), the snapshot carries
+    that participant's own submission for the current block; host/Present
+    sockets pass ``None``.
+    """
 
     async def work(conn: AsyncConnection) -> dict[str, Any] | None:
         row = await _load_session(conn, session_id)
         if row is None:
             return None
-        block_rows = await _load_blocks(conn, session_id)
-        return build_public_state(
+        return await build_public_for_participant(
+            conn,
             row,
-            block_rows,
+            participant_id,
             public_app_url=public_app_url,
         )
 

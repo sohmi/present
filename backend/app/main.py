@@ -23,6 +23,7 @@ from app.db import create_db_engine, read_tx
 from app.modules.auth.routes import router as auth_router
 from app.modules.experiences.routes import blocks_router
 from app.modules.experiences.routes import router as experiences_router
+from app.modules.interactions.routes import router as interactions_router
 from app.modules.participants.routes import router as participants_router
 from app.modules.realtime.hub import RealtimeHub
 from app.modules.realtime.routes import ws_router
@@ -104,6 +105,7 @@ def create_app(
     api_v1.include_router(blocks_router)
     api_v1.include_router(sessions_router)
     api_v1.include_router(participants_router)
+    api_v1.include_router(interactions_router)
     app.include_router(api_v1)
     app.include_router(ws_router)
 

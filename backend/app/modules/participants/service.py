@@ -23,8 +23,8 @@ from app.core.errors import AppError
 from app.core.security import generate_opaque_token, hash_token
 from app.core.time import to_iso, utc_now, utc_now_iso
 from app.db import read_tx, write_tx
-from app.modules.sessions.projections import build_host_state, build_public_state
-from app.schema import participants, session_blocks, sessions
+from app.modules.sessions.snapshots import build_payloads, build_public_for_participant
+from app.schema import participants, sessions
 
 PARTICIPANT_COOKIE = "iep_participant"
 PARTICIPANT_TTL = timedelta(hours=12)
@@ -41,6 +41,7 @@ class JoinResult:
     state: dict[str, Any]
     host_state: dict[str, Any]
     public_state: dict[str, Any]
+    own_submissions: dict[str, dict[str, Any]]
     session_id: str
     cookie_token: str | None
 
@@ -81,7 +82,7 @@ def sanitize_display_name(raw: str) -> str:
     return name
 
 
-async def _resolve_cookie_participant(conn: AsyncConnection, token: str | None) -> Any | None:
+async def resolve_cookie_participant(conn: AsyncConnection, token: str | None) -> Any | None:
     """Resolve a raw participant cookie token to its unexpired row, or None."""
     if not token or len(token) > 256:
         return None
@@ -110,24 +111,6 @@ async def _resolve_code_session(conn: AsyncConnection, code: str) -> Any | None:
         .limit(1)
     )
     return result.mappings().one_or_none()
-
-
-async def _load_blocks(conn: AsyncConnection, session_id: str) -> list[Any]:
-    result = await conn.execute(
-        select(session_blocks)
-        .where(session_blocks.c.session_id == session_id)
-        .order_by(session_blocks.c.position.asc(), session_blocks.c.block_id.asc())
-    )
-    return list(result.mappings().all())
-
-
-async def _load_participants(conn: AsyncConnection, session_id: str) -> list[Any]:
-    result = await conn.execute(
-        select(participants)
-        .where(participants.c.session_id == session_id)
-        .order_by(participants.c.joined_at.asc(), participants.c.id.asc())
-    )
-    return list(result.mappings().all())
 
 
 async def join(
@@ -160,7 +143,7 @@ async def join(
                 # Ended check takes precedence over any participant cookie.
                 raise AppError(409, "session_ended", "This session has ended.")
 
-            existing_cookie = await _resolve_cookie_participant(conn, cookie_token)
+            existing_cookie = await resolve_cookie_participant(conn, cookie_token)
             now = utc_now_iso()
             new_token: str | None = None
             if existing_cookie is not None and str(existing_cookie["session_id"]) == session_id:
@@ -219,26 +202,20 @@ async def join(
                 .mappings()
                 .one()
             )
-            block_rows = await _load_blocks(conn, session_id)
-            participant_rows = await _load_participants(conn, session_id)
-            host_state = build_host_state(
+            host_state, public_state, own_submissions = await build_payloads(
+                conn,
                 updated,
-                block_rows,
-                participant_rows,
                 public_app_url=public_app_url,
             )
-            public_state = build_public_state(
-                updated,
-                block_rows,
-                public_app_url=public_app_url,
-            )
+            participant_id = str(participant_row["id"])
             participant_view = dict(public_state)
-            participant_view["own_submission"] = None
+            participant_view["own_submission"] = own_submissions.get(participant_id)
             return JoinResult(
                 participant=_participant_public(participant_row),
                 state=participant_view,
                 host_state=host_state,
                 public_state=public_state,
+                own_submissions=own_submissions,
                 session_id=session_id,
                 cookie_token=new_token,
             )
@@ -267,7 +244,7 @@ async def get_me(
     """Resolve the participant cookie to participant + public state (even if ended)."""
 
     async def work(conn: AsyncConnection) -> dict[str, Any]:
-        participant_row = await _resolve_cookie_participant(conn, cookie_token)
+        participant_row = await resolve_cookie_participant(conn, cookie_token)
         if participant_row is None:
             raise AppError(401, "unauthenticated", "Join a session first.")
         session_id = str(participant_row["session_id"])
@@ -278,10 +255,10 @@ async def get_me(
         )
         if session_row is None:
             raise AppError(401, "unauthenticated", "Join a session first.")
-        block_rows = await _load_blocks(conn, session_id)
-        public_state = build_public_state(
+        public_state = await build_public_for_participant(
+            conn,
             session_row,
-            block_rows,
+            str(participant_row["id"]),
             public_app_url=public_app_url,
         )
         return {
@@ -300,7 +277,7 @@ async def resolve_socket_participant(
     """Return the participant row (public fields + session_id) for a WS handshake."""
 
     async def work(conn: AsyncConnection) -> dict[str, Any] | None:
-        row = await _resolve_cookie_participant(conn, cookie_token)
+        row = await resolve_cookie_participant(conn, cookie_token)
         if row is None or str(row["session_id"]) != session_id:
             return None
         return _participant_public(row)

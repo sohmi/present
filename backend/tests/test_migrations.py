@@ -45,9 +45,7 @@ def test_alembic_upgrade_head_and_downgrade_base(
         assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
             (EXPECTED_HEAD,)
         ]
-        assert _tables(conn) >= M1_TABLES | M2_TABLES | M3_TABLES | M4_TABLES | {
-            "alembic_version"
-        }
+        assert _tables(conn) >= M1_TABLES | M2_TABLES | M3_TABLES | M4_TABLES | {"alembic_version"}
         indexes = _indexes(conn)
         assert "ix_user_sessions_user_id" in indexes
         assert "ix_experiences_owner_active" in indexes
@@ -135,9 +133,7 @@ def test_alembic_upgrade_head_and_downgrade_base(
             for row in responses_fk
         ), responses_fk
         assert any(
-            row[2] == "session_blocks"
-            and row[3] == "block_id"
-            and row[4] == "block_id"
+            row[2] == "session_blocks" and row[3] == "block_id" and row[4] == "block_id"
             for row in responses_fk
         ), responses_fk
 
@@ -263,9 +259,7 @@ def test_upgrade_from_m1_preserves_existing_data(
         assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
             (EXPECTED_HEAD,)
         ]
-        assert _tables(conn) >= M1_TABLES | M2_TABLES | M3_TABLES | M4_TABLES | {
-            "alembic_version"
-        }
+        assert _tables(conn) >= M1_TABLES | M2_TABLES | M3_TABLES | M4_TABLES | {"alembic_version"}
         after = {
             table: conn.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()
             for table in sorted(M1_TABLES)

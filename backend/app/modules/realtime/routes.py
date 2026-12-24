@@ -134,7 +134,10 @@ async def public_socket(websocket: WebSocket, session_id: str) -> None:
     conn.task = asyncio.create_task(conn.sender_loop())
     try:
         initial = await sessions_service.read_public_state(
-            engine, session_id, public_app_url=settings.public_app_url
+            engine,
+            session_id,
+            public_app_url=settings.public_app_url,
+            participant_id=participant_id,
         )
         if initial is not None:
             conn.offer(initial)
