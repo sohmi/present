@@ -63,3 +63,39 @@ export function controlErrorMessage(error: unknown): string {
   }
   return error.message || 'Could not update the session. Please try again.';
 }
+
+const VOTE_ERROR_MESSAGES: Record<string, string> = {
+  idempotency_key_reused: "We couldn't confirm your vote. Please submit again.",
+  session_not_live: 'The session has not started yet.',
+  session_paused: 'The session is paused. You can vote when the host resumes.',
+  session_ended: 'This session has ended.',
+  block_not_active: 'The host has moved to another block.',
+  block_not_open: "This poll isn't open yet. Wait for the host to open it.",
+  block_closed: 'Voting is closed for this poll.',
+  already_revealed: 'These results have already been revealed.',
+  invalid_answer: 'That option is not available anymore. Pick another option.',
+  validation_error: 'Could not submit your vote. Please try again.',
+  unauthenticated: 'Join the session again to vote.',
+};
+
+/** Whether a failed vote may be retried with the same idempotency key. */
+export function isVoteRetryable(error: unknown): boolean {
+  if (error instanceof ApiError) {
+    return error.status >= 500;
+  }
+  return true;
+}
+
+export function voteErrorMessage(error: unknown): string {
+  if (!(error instanceof ApiError)) {
+    return 'Could not send your vote. Check your connection and try again.';
+  }
+  const mapped = VOTE_ERROR_MESSAGES[error.code];
+  if (mapped) {
+    return mapped;
+  }
+  if (error.status >= 500) {
+    return 'The server is busy. Please try again.';
+  }
+  return error.message || 'Could not submit your vote. Please try again.';
+}

@@ -1,0 +1,145 @@
+import { useState, type FormEvent } from 'react';
+import { nanoid } from 'nanoid';
+
+import { ApiError, type SubmitResponseInput, type SubmitResponseResult } from '../lib/api';
+import { isVoteRetryable, voteErrorMessage } from '../lib/sessionUi';
+
+interface PollVoteFormProps {
+  blockId: string;
+  options: string[];
+  submit: (input: SubmitResponseInput) => Promise<SubmitResponseResult>;
+  onAccepted: (result: SubmitResponseResult) => void;
+  onAlreadySubmitted: (existingAnswer: string | null) => void;
+  onStateError: () => void;
+}
+
+/**
+ * Mobile voting form for an open, live poll. A failed submission that may have
+ * reached the server (network drop / 5xx) is retried with the same idempotency
+ * key so the backend can replay the stored vote instead of creating another.
+ */
+export function PollVoteForm({
+  blockId,
+  options,
+  submit,
+  onAccepted,
+  onAlreadySubmitted,
+  onStateError,
+}: PollVoteFormProps) {
+  const [selected, setSelected] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState<{ answer: string; key: string } | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [retryable, setRetryable] = useState(false);
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!selected || pending) {
+      return;
+    }
+    const answer = selected;
+    const key = attempt && attempt.answer === answer ? attempt.key : nanoid();
+    setAttempt({ answer, key });
+    setPending(true);
+    setError(null);
+    setRetryable(false);
+    try {
+      const result = await submit({ block_id: blockId, answer, idempotency_key: key });
+      setAttempt(null);
+      onAccepted(result);
+    } catch (caught) {
+      if (caught instanceof ApiError) {
+        if (caught.code === 'already_submitted') {
+          const existingAnswer =
+            typeof caught.details.existing_answer === 'string'
+              ? caught.details.existing_answer
+              : null;
+          setAttempt(null);
+          setError(null);
+          onAlreadySubmitted(existingAnswer);
+          return;
+        }
+        if (isVoteRetryable(caught)) {
+          // Keep the attempt so Try again reuses the same idempotency key.
+          setError(voteErrorMessage(caught));
+          setRetryable(true);
+          return;
+        }
+        setAttempt(null);
+        setError(voteErrorMessage(caught));
+        setRetryable(false);
+        if (caught.code !== 'invalid_answer' && caught.code !== 'validation_error') {
+          onStateError();
+        }
+        return;
+      }
+      // Network failure: the vote may have committed, so reuse the key on retry.
+      setError(voteErrorMessage(caught));
+      setRetryable(true);
+    } finally {
+      setPending(false);
+    }
+  };
+
+  return (
+    <form
+      aria-label="Vote in this poll"
+      onSubmit={(event) => void handleSubmit(event)}
+      className="mt-5 space-y-4"
+    >
+      <fieldset disabled={pending}>
+        <legend className="text-sm font-semibold text-ink-muted">Choose one answer</legend>
+        <div className="mt-2.5 space-y-2.5">
+          {options.map((option, index) => {
+            const checked = selected === option;
+            return (
+              <label
+                key={`${index}-${option}`}
+                className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-card border px-4 py-3 text-base font-semibold transition-colors duration-150 ${
+                  checked ? 'border-green bg-green-soft' : 'border-line bg-cream'
+                }`}
+              >
+                <input
+                  type="radio"
+                  name={`poll-${blockId}`}
+                  value={option}
+                  checked={checked}
+                  onChange={() => {
+                    setSelected(option);
+                    setError(null);
+                    setRetryable(false);
+                  }}
+                  className="h-5 w-5 shrink-0 accent-green"
+                />
+                <span
+                  aria-hidden="true"
+                  className="grid h-8 w-8 shrink-0 place-items-center rounded-pill bg-green-soft text-sm font-bold text-green-ink"
+                >
+                  {String.fromCharCode(65 + index)}
+                </span>
+                <span className="min-w-0 break-words">{option}</span>
+              </label>
+            );
+          })}
+        </div>
+      </fieldset>
+
+      {error ? (
+        <p
+          role="alert"
+          className="rounded-card border border-primary bg-primary-soft px-4 py-3 text-sm font-semibold text-primary-strong"
+        >
+          {error}
+        </p>
+      ) : null}
+
+      <button
+        type="submit"
+        disabled={!selected || pending}
+        className="inline-flex min-h-12 w-full items-center justify-center rounded-pill bg-primary px-6 text-base font-bold text-ink shadow-soft transition-colors duration-150 hover:bg-primary-soft disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        {pending ? 'Submitting…' : retryable ? 'Try again' : 'Submit vote'}
+      </button>
+    </form>
+  );
+}

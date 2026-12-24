@@ -108,6 +108,23 @@ export interface PollDistribution {
   total: number;
 }
 
+export interface OwnSubmission {
+  id: string;
+  block_id: string;
+  answer: string;
+  created_at: string;
+}
+
+export interface SubmitResponseInput {
+  block_id: string;
+  answer: string;
+  idempotency_key: string;
+}
+
+export interface SubmitResponseResult extends OwnSubmission {
+  replayed: boolean;
+}
+
 export interface PublicSessionState {
   session_id: string;
   experience_title: string;
@@ -119,7 +136,7 @@ export interface PublicSessionState {
   current_block: PublicBlock | null;
   submission_count: number | null;
   distribution: PollDistribution | null;
-  own_submission: unknown;
+  own_submission: OwnSubmission | null;
 }
 
 export interface SessionSummary {
@@ -399,4 +416,9 @@ export const api = {
       body: { code, display_name: displayName },
     }),
   participantMe: () => apiRequest<ParticipantSessionResponse>('/api/v1/participant/me'),
+  submitResponse: (input: SubmitResponseInput) =>
+    apiRequest<SubmitResponseResult>('/api/v1/participant/responses', {
+      method: 'POST',
+      body: input,
+    }),
 };

@@ -7,6 +7,7 @@ import {
   type ParticipantSessionResponse,
   type PresentInfo,
   type SessionAction,
+  type SubmitResponseInput,
 } from './api';
 
 export const sessionsQueryKey = ['sessions', 'list'] as const;
@@ -75,6 +76,32 @@ export function useJoinSession() {
     mutationFn: (input: JoinInput) => api.join(input),
     onSuccess: (data) => {
       queryClient.setQueryData<ParticipantSessionResponse>(participantMeKey, data);
+    },
+  });
+}
+
+export function useSubmitResponse() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (input: SubmitResponseInput) => api.submitResponse(input),
+    onSuccess: (result) => {
+      queryClient.setQueryData<ParticipantSessionResponse>(participantMeKey, (previous) => {
+        if (!previous || previous.state.current_block_id !== result.block_id) {
+          return previous;
+        }
+        return {
+          ...previous,
+          state: {
+            ...previous.state,
+            own_submission: {
+              id: result.id,
+              block_id: result.block_id,
+              answer: result.answer,
+              created_at: result.created_at,
+            },
+          },
+        };
+      });
     },
   });
 }

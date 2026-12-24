@@ -1,10 +1,17 @@
 import { useCallback, useState } from 'react';
 import { Link } from 'react-router-dom';
 
+import { PollVoteForm } from '../../components/PollVoteForm';
 import { PublicBlockCard } from '../../components/PublicBlockCard';
 import { SessionStatusBadge } from '../../components/SessionStatusBadge';
-import { ApiError, type PublicSessionState } from '../../lib/api';
-import { useParticipantMe } from '../../lib/sessions';
+import {
+  ApiError,
+  type OwnSubmission,
+  type PublicSessionState,
+  type SubmitResponseInput,
+  type SubmitResponseResult,
+} from '../../lib/api';
+import { useParticipantMe, useSubmitResponse } from '../../lib/sessions';
 import { useRevisionedSocket } from '../../lib/ws';
 
 interface LivePublicState {
@@ -12,10 +19,48 @@ interface LivePublicState {
   snapshot: PublicSessionState;
 }
 
+interface LocalVote {
+  sessionId: string;
+  blockId: string;
+  answer: string | null;
+}
+
+function VoteCounted({ answer }: { answer: string | null }) {
+  return (
+    <div
+      role="status"
+      data-testid="vote-counted"
+      className="vote-counted-pop mt-4 flex items-start gap-3 rounded-card border border-green bg-green-soft px-4 py-4"
+    >
+      <span
+        aria-hidden="true"
+        className="grid h-8 w-8 shrink-0 place-items-center rounded-pill bg-green text-base font-bold text-white"
+      >
+        ✓
+      </span>
+      <div className="min-w-0">
+        <p className="font-display text-lg font-bold text-green-ink">Vote counted</p>
+        <p className="mt-0.5 break-words text-sm text-green-ink">
+          {answer ? (
+            <>
+              You voted for <span className="font-bold">{answer}</span>.
+            </>
+          ) : (
+            'Your vote is recorded.'
+          )}
+        </p>
+        <p className="mt-0.5 text-xs text-green-ink">Your answer can&apos;t be changed.</p>
+      </div>
+    </div>
+  );
+}
+
 export function Participant() {
   const participantQuery = useParticipantMe();
+  const submitResponse = useSubmitResponse();
   const sessionId = participantQuery.data?.state.session_id ?? '';
   const [live, setLive] = useState<LivePublicState | null>(null);
+  const [localVote, setLocalVote] = useState<LocalVote | null>(null);
 
   const handleSnapshot = useCallback(
     (snapshot: PublicSessionState) => {
@@ -95,6 +140,55 @@ export function Participant() {
   const state =
     liveSnapshot && liveSnapshot.revision >= restState.revision ? liveSnapshot : restState;
   const currentBlock = state.current_block;
+  const ownSubmission: OwnSubmission | null =
+    currentBlock && state.own_submission?.block_id === currentBlock.id
+      ? state.own_submission
+      : null;
+  const localForBlock =
+    currentBlock &&
+    localVote &&
+    localVote.sessionId === state.session_id &&
+    localVote.blockId === currentBlock.id
+      ? localVote
+      : null;
+  const hasVoted = Boolean(ownSubmission || localForBlock);
+  const countedAnswer = ownSubmission ? ownSubmission.answer : (localForBlock?.answer ?? null);
+  const pollOptions =
+    currentBlock?.type === 'poll' && Array.isArray(currentBlock.config.options)
+      ? currentBlock.config.options
+      : [];
+  const canVote = Boolean(
+    currentBlock &&
+    currentBlock.type === 'poll' &&
+    currentBlock.state === 'open' &&
+    state.status === 'live' &&
+    !hasVoted,
+  );
+  const voteStatus =
+    currentBlock?.type === 'poll' && currentBlock.state !== 'pending' && hasVoted ? (
+      <VoteCounted answer={countedAnswer} />
+    ) : currentBlock?.type === 'poll' &&
+      currentBlock.state === 'open' &&
+      state.status === 'paused' ? (
+      <div
+        role="status"
+        data-testid="vote-paused"
+        className="mt-4 rounded-card border border-sunflower bg-sunflower-soft px-4 py-3 text-sm font-semibold text-sunflower-ink"
+      >
+        Voting is paused. You can vote when the host resumes.
+      </div>
+    ) : null;
+
+  const submitVote = (input: SubmitResponseInput) => submitResponse.mutateAsync(input);
+  const handleVoteAccepted = (result: SubmitResponseResult) => {
+    setLocalVote({ sessionId, blockId: result.block_id, answer: result.answer });
+  };
+  const handleAlreadySubmitted = (existingAnswer: string | null) => {
+    if (currentBlock) {
+      setLocalVote({ sessionId, blockId: currentBlock.id, answer: existingAnswer });
+    }
+    void participantQuery.refetch();
+  };
 
   return (
     <div className="min-h-screen bg-cream text-ink">
@@ -168,7 +262,25 @@ export function Participant() {
           ) : null}
 
           {currentBlock ? (
-            <PublicBlockCard block={currentBlock} state={state} variant="phone" />
+            <PublicBlockCard
+              block={currentBlock}
+              state={state}
+              variant="phone"
+              voteStatus={voteStatus}
+              voteForm={
+                canVote ? (
+                  <PollVoteForm
+                    key={currentBlock.id}
+                    blockId={currentBlock.id}
+                    options={pollOptions}
+                    submit={submitVote}
+                    onAccepted={handleVoteAccepted}
+                    onAlreadySubmitted={handleAlreadySubmitted}
+                    onStateError={() => void participantQuery.refetch()}
+                  />
+                ) : undefined
+              }
+            />
           ) : state.status === 'live' ? (
             <div className="rounded-card border border-dashed border-line bg-surface p-6 text-center shadow-soft">
               <p className="font-display text-xl font-bold">Nothing to show yet</p>

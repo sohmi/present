@@ -1,3 +1,5 @@
+import type { ReactNode } from 'react';
+
 import type { PublicBlock, PublicSessionState } from '../lib/api';
 import { PollBars } from './PollBars';
 
@@ -5,6 +7,10 @@ type PublicBlockCardProps = {
   block: PublicBlock;
   state: Pick<PublicSessionState, 'current_block_id' | 'distribution' | 'submission_count'>;
   variant?: 'phone' | 'present';
+  /** Interactive voting form (phone only); replaces the read-only options list. */
+  voteForm?: ReactNode;
+  /** Vote acknowledgement or paused notice shown above the poll body. */
+  voteStatus?: ReactNode;
 };
 
 const surfaceClass = {
@@ -34,7 +40,13 @@ function asText(value: unknown): string {
  * screens. A pending poll carries only its question, so no options are rendered
  * and the screen shows "Waiting for the poll to open".
  */
-export function PublicBlockCard({ block, state, variant = 'phone' }: PublicBlockCardProps) {
+export function PublicBlockCard({
+  block,
+  state,
+  variant = 'phone',
+  voteForm,
+  voteStatus,
+}: PublicBlockCardProps) {
   const present = variant === 'present';
   const cardClass = present
     ? 'rounded-lg border border-t-4 border-line bg-surface p-8 shadow-card sm:p-12'
@@ -165,30 +177,39 @@ export function PublicBlockCard({ block, state, variant = 'phone' }: PublicBlock
         </div>
       ) : (
         <>
-          <ol aria-label="Poll options" className={present ? 'mt-7 space-y-4' : 'mt-5 space-y-2.5'}>
-            {options.map((option, index) => (
-              <li
-                key={`${index}-${option}`}
-                className={
-                  present
-                    ? 'flex min-h-16 items-center gap-4 rounded-card border border-line bg-cream px-5 py-4 text-xl font-semibold sm:text-2xl'
-                    : 'flex min-h-12 items-center gap-3 rounded-card border border-line bg-cream px-4 py-3 text-base font-semibold'
-                }
-              >
-                <span
-                  aria-hidden="true"
+          {voteStatus}
+
+          {!present && voteForm ? (
+            voteForm
+          ) : (
+            <ol
+              aria-label="Poll options"
+              className={present ? 'mt-7 space-y-4' : 'mt-5 space-y-2.5'}
+            >
+              {options.map((option, index) => (
+                <li
+                  key={`${index}-${option}`}
                   className={
                     present
-                      ? 'grid h-11 w-11 shrink-0 place-items-center rounded-pill bg-green-soft text-lg font-bold text-green-ink'
-                      : 'grid h-8 w-8 shrink-0 place-items-center rounded-pill bg-green-soft text-sm font-bold text-green-ink'
+                      ? 'flex min-h-16 items-center gap-4 rounded-card border border-line bg-cream px-5 py-4 text-xl font-semibold sm:text-2xl'
+                      : 'flex min-h-12 items-center gap-3 rounded-card border border-line bg-cream px-4 py-3 text-base font-semibold'
                   }
                 >
-                  {String.fromCharCode(65 + index)}
-                </span>
-                <span className="min-w-0 break-words">{option}</span>
-              </li>
-            ))}
-          </ol>
+                  <span
+                    aria-hidden="true"
+                    className={
+                      present
+                        ? 'grid h-11 w-11 shrink-0 place-items-center rounded-pill bg-green-soft text-lg font-bold text-green-ink'
+                        : 'grid h-8 w-8 shrink-0 place-items-center rounded-pill bg-green-soft text-sm font-bold text-green-ink'
+                    }
+                  >
+                    {String.fromCharCode(65 + index)}
+                  </span>
+                  <span className="min-w-0 break-words">{option}</span>
+                </li>
+              ))}
+            </ol>
+          )}
 
           {submissionCount !== null ? (
             <p
