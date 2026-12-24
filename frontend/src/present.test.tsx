@@ -211,6 +211,8 @@ describe('Present screen', () => {
     expect(screen.queryByTestId('poll-waiting')).not.toBeInTheDocument();
     expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
     expect(screen.queryByTestId('poll-bars')).not.toBeInTheDocument();
+    expect(screen.queryByText(/67%/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/33%/)).not.toBeInTheDocument();
     expect(screen.queryAllByRole('button')).toHaveLength(0);
     expect(screen.queryAllByRole('radio')).toHaveLength(0);
 

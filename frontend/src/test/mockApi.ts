@@ -5,6 +5,7 @@ import type {
   HostBlock,
   HostParticipant,
   HostSessionState,
+  OwnSubmission,
   ParticipantInfo,
   PollDistribution,
   PollStat,
@@ -42,6 +43,15 @@ export interface SeedParticipant {
   connected?: boolean;
 }
 
+export interface SeedResponse {
+  id?: string;
+  participant_id: string;
+  block_id: string;
+  answer: string;
+  idempotency_key?: string;
+  created_at?: string;
+}
+
 export interface SeedSessionOptions {
   id?: string;
   experience_id?: string;
@@ -54,6 +64,7 @@ export interface SeedSessionOptions {
   revision?: number;
   participants?: SeedParticipant[];
   poll_tallies?: Record<string, Record<string, number>>;
+  responses?: SeedResponse[];
   created_at?: string;
   started_at?: string | null;
   ended_at?: string | null;
@@ -62,6 +73,17 @@ export interface SeedSessionOptions {
 export interface MockPresence {
   connectedCount: number;
   connectedIds: string[];
+}
+
+export interface MockResponse {
+  id: string;
+  session_id: string;
+  participant_id: string;
+  block_id: string;
+  answer: string;
+  idempotency_key: string;
+  request_hash: string;
+  created_at: string;
 }
 
 export interface MockSession {
@@ -79,6 +101,7 @@ export interface MockSession {
   blocks: HostBlock[];
   participants: HostParticipant[];
   tallies: Record<string, Record<string, number>>;
+  responses: MockResponse[];
 }
 
 const SESSION_ACTIONS: readonly SessionAction[] = [
@@ -395,12 +418,32 @@ export class MockApi {
       blocks,
       participants: [],
       tallies: seed.poll_tallies ? this.clone(seed.poll_tallies) : {},
+      responses: [],
     };
     this.sessions.push(session);
     for (const participant of seed.participants ?? []) {
       this.addParticipant(id, participant);
     }
+    for (const response of seed.responses ?? []) {
+      session.responses.push({
+        id: response.id ?? this.nextId('resp'),
+        session_id: id,
+        participant_id: response.participant_id,
+        block_id: response.block_id,
+        answer: response.answer,
+        idempotency_key: response.idempotency_key ?? this.nextId('key'),
+        request_hash: this.responseFingerprint(response.block_id, response.answer),
+        created_at: response.created_at ?? this.nextTimestamp(),
+      });
+      const counts = { ...(session.tallies[response.block_id] ?? {}) };
+      counts[response.answer] = (counts[response.answer] ?? 0) + 1;
+      session.tallies[response.block_id] = counts;
+    }
     return session;
+  }
+
+  private responseFingerprint(blockId: string, answer: unknown): string {
+    return JSON.stringify({ answer, block_id: blockId });
   }
 
   addParticipant(sessionId: string, seed: SeedParticipant): HostParticipant {
@@ -472,10 +515,31 @@ export class MockApi {
     };
   }
 
-  publicState(sessionId: string): PublicSessionState {
+  publicState(sessionId: string, participantId?: string | null): PublicSessionState {
     const session = this.findSession(sessionId);
     if (!session) {
       throw new Error(`Unknown session ${sessionId}`);
+    }
+    const viewerId =
+      participantId === undefined
+        ? this.participant?.sessionId === sessionId
+          ? this.participant.participant.id
+          : null
+        : participantId;
+    let ownSubmission: OwnSubmission | null = null;
+    if (viewerId && session.current_block_id) {
+      const own = session.responses.find(
+        (response) =>
+          response.participant_id === viewerId && response.block_id === session.current_block_id,
+      );
+      if (own) {
+        ownSubmission = {
+          id: own.id,
+          block_id: own.block_id,
+          answer: own.answer,
+          created_at: own.created_at,
+        };
+      }
     }
     const current =
       session.current_block_id === null
@@ -533,7 +597,7 @@ export class MockApi {
       current_block: currentBlock,
       submission_count: submissionCount,
       distribution,
-      own_submission: null,
+      own_submission: ownSubmission,
     };
   }
 
@@ -1141,7 +1205,7 @@ export class MockApi {
       this.participant = { participant: participantInfo, sessionId: session.id };
       return ok({
         participant: this.clone(participantInfo),
-        state: this.publicState(session.id),
+        state: this.publicState(session.id, participantInfo.id),
       });
     }
 
@@ -1155,8 +1219,149 @@ export class MockApi {
       }
       return ok({
         participant: this.clone(this.participant.participant),
-        state: this.publicState(session.id),
+        state: this.publicState(session.id, this.participant.participant.id),
       });
+    }
+
+    if (method === 'POST' && path === '/api/v1/participant/responses') {
+      if (!this.participant) {
+        return fail(401, 'unauthenticated', 'Join a session first.');
+      }
+      const session = this.findSession(this.participant.sessionId);
+      if (!session) {
+        return fail(401, 'unauthenticated', 'Join a session first.');
+      }
+      const payload = asRecord(body);
+      const issues: ValidationIssue[] = [];
+      if (typeof payload.block_id !== 'string') {
+        issues.push({
+          loc: ['body', 'block_id'],
+          msg: 'Input should be a valid string',
+          type: 'string_type',
+        });
+      } else if (payload.block_id.length < 1 || payload.block_id.length > 36) {
+        issues.push({
+          loc: ['body', 'block_id'],
+          msg: 'String should have between 1 and 36 characters',
+          type: 'string_too_long',
+        });
+      }
+      if (!('answer' in payload)) {
+        issues.push({
+          loc: ['body', 'answer'],
+          msg: 'Field required',
+          type: 'missing',
+        });
+      }
+      if (typeof payload.idempotency_key !== 'string') {
+        issues.push({
+          loc: ['body', 'idempotency_key'],
+          msg: 'Input should be a valid string',
+          type: 'string_type',
+        });
+      } else if (payload.idempotency_key.length < 1 || payload.idempotency_key.length > 128) {
+        issues.push({
+          loc: ['body', 'idempotency_key'],
+          msg: 'String should have between 1 and 128 characters',
+          type: 'string_too_long',
+        });
+      }
+      for (const key of Object.keys(payload)) {
+        if (!['block_id', 'answer', 'idempotency_key'].includes(key)) {
+          issues.push({
+            loc: ['body', key],
+            msg: 'Extra inputs are not permitted',
+            type: 'extra_forbidden',
+          });
+        }
+      }
+      if (issues.length > 0) {
+        return validationFail(issues);
+      }
+      const blockId = payload.block_id as string;
+      const idempotencyKey = payload.idempotency_key as string;
+      const answer = payload.answer;
+      const participantId = this.participant.participant.id;
+      const fingerprint = this.responseFingerprint(blockId, answer);
+      const byKey = session.responses.find(
+        (response) =>
+          response.participant_id === participantId && response.idempotency_key === idempotencyKey,
+      );
+      if (byKey) {
+        if (byKey.request_hash === fingerprint) {
+          return ok({
+            id: byKey.id,
+            block_id: byKey.block_id,
+            answer: byKey.answer,
+            created_at: byKey.created_at,
+            replayed: true,
+          });
+        }
+        return fail(
+          409,
+          'idempotency_key_reused',
+          'This idempotency key was already used for a different request.',
+        );
+      }
+      const existing = session.responses.find(
+        (response) => response.participant_id === participantId && response.block_id === blockId,
+      );
+      if (existing) {
+        return fail(409, 'already_submitted', 'You have already voted in this poll.', {
+          existing_answer: existing.answer,
+        });
+      }
+      if (session.status === 'ended') {
+        return fail(409, 'session_ended', 'This session has ended.');
+      }
+      if (session.status === 'paused') {
+        return fail(409, 'session_paused', 'The session is paused.');
+      }
+      if (session.status !== 'live') {
+        return fail(409, 'session_not_live', 'The session is not live.');
+      }
+      const currentBlock =
+        session.blocks.find((block) => block.id === session.current_block_id) ?? null;
+      if (!currentBlock || currentBlock.id !== blockId || currentBlock.type !== 'poll') {
+        return fail(409, 'block_not_active', 'This block is not the current block.');
+      }
+      if (currentBlock.state === 'pending') {
+        return fail(409, 'block_not_open', 'This poll is not open yet.');
+      }
+      if (currentBlock.state === 'closed') {
+        return fail(409, 'block_closed', 'Voting is closed for this poll.');
+      }
+      if (currentBlock.state === 'revealed') {
+        return fail(409, 'already_revealed', 'These results have already been revealed.');
+      }
+      if (typeof answer !== 'string' || !currentBlock.config.options.includes(answer)) {
+        return fail(422, 'invalid_answer', 'Choose one of the poll options.');
+      }
+      const created: MockResponse = {
+        id: this.nextId('resp'),
+        session_id: session.id,
+        participant_id: participantId,
+        block_id: blockId,
+        answer,
+        idempotency_key: idempotencyKey,
+        request_hash: fingerprint,
+        created_at: this.nextTimestamp(),
+      };
+      session.responses.push(created);
+      const counts = { ...(session.tallies[blockId] ?? {}) };
+      counts[answer] = (typeof counts[answer] === 'number' ? counts[answer] : 0) + 1;
+      session.tallies[blockId] = counts;
+      session.revision += 1;
+      return ok(
+        {
+          id: created.id,
+          block_id: created.block_id,
+          answer: created.answer,
+          created_at: created.created_at,
+          replayed: false,
+        },
+        201,
+      );
     }
 
     if (path === '/api/v1/experiences') {

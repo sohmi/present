@@ -33,6 +33,20 @@ function joinPosts(mockApi: MockApi): unknown[] {
     .map((request) => request.body);
 }
 
+interface VoteRequest {
+  block_id: string;
+  answer: string;
+  idempotency_key: string;
+}
+
+function voteRequests(mockApi: MockApi): VoteRequest[] {
+  return mockApi.requests
+    .filter(
+      (request) => request.method === 'POST' && request.path === '/api/v1/participant/responses',
+    )
+    .map((request) => request.body as VoteRequest);
+}
+
 describe('participant join flow', () => {
   beforeEach(() => {
     clearCsrfTokenCache();
@@ -335,7 +349,7 @@ describe('participant session screen', () => {
     act(() => socket.emit(pendingSnapshot));
     expect(screen.getByTestId('poll-waiting')).toBeInTheDocument();
 
-    // Host opens the poll (revision 5): options appear, still no voting controls.
+    // Host opens the poll (revision 5): interactive voting controls appear.
     const session = mockApi.sessions[0];
     session.blocks[0].state = 'open';
     session.revision = 5;
@@ -344,14 +358,14 @@ describe('participant session screen', () => {
     expect(openSnapshot.distribution).toBeNull();
     act(() => socket.emit(openSnapshot));
     expect(screen.getByText('Voting is open')).toBeInTheDocument();
-    const optionList = screen.getByRole('list', { name: 'Poll options' });
-    expect(within(optionList).getByText('Spring')).toBeInTheDocument();
-    expect(within(optionList).getByText('Summer')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Choose one answer' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Spring' })).toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Summer' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Submit vote' })).toBeDisabled();
     expect(screen.getByTestId('submission-count')).toHaveTextContent('3 votes in');
     expect(screen.queryByTestId('poll-waiting')).not.toBeInTheDocument();
     expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
-    expect(screen.queryAllByRole('button')).toHaveLength(0);
-    expect(screen.queryAllByRole('radio')).toHaveLength(0);
+    expect(screen.queryByTestId('poll-bars')).not.toBeInTheDocument();
 
     // Stale WS revision (4 < 5) is ignored.
     act(() => socket.emit({ ...pendingSnapshot, revision: 4 }));
@@ -369,6 +383,8 @@ describe('participant session screen', () => {
     expect(within(results).getByText('Summer')).toBeInTheDocument();
     expect(within(results).getByText(/33%/)).toBeInTheDocument();
     expect(screen.getByTestId('submission-count')).toHaveTextContent('3 votes in');
+    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expect(screen.queryAllByRole('radio')).toHaveLength(0);
 
     // Host advances (revision 7): the phone follows the new current block.
     session.current_block_id = 'content-1';
@@ -535,5 +551,468 @@ describe('participant session screen', () => {
     ).toBe(true);
     // No participant socket is opened without a joined session.
     expect(MockWebSocket.instances).toHaveLength(0);
+  });
+
+  it('submits one vote, retries a dropped request with the same idempotency key, and keeps tallies hidden until reveal', async () => {
+    const user = userEvent.setup();
+    const mockApi = new MockApi({
+      sessions: [
+        {
+          id: 's-poll',
+          experience_title: 'Season Showdown',
+          status: 'live',
+          join_code: 'POLL23',
+          revision: 5,
+          current_block_id: 'poll-1',
+          blocks: [
+            {
+              id: 'poll-1',
+              type: 'poll',
+              position: 0,
+              state: 'open',
+              config: { question: 'Favourite season?', options: ['Spring', 'Summer'] },
+            },
+            {
+              id: 'content-1',
+              type: 'content',
+              position: 1,
+              config: { title: 'Thanks', body: 'See you next time.', image_url: null },
+            },
+          ],
+          participants: [{ id: 'par-1', display_name: 'Asha' }],
+          poll_tallies: { 'poll-1': { Spring: 1, Summer: 1 } },
+        },
+      ],
+    });
+    seedParticipantCookie(mockApi, 's-poll', { id: 'par-1', display_name: 'Asha' });
+    installGlobals(mockApi);
+    const realFetch = mockApi.fetch;
+    const droppedAttempts: VoteRequest[] = [];
+    let dropNextVote = true;
+    vi.stubGlobal('fetch', (input: RequestInfo | URL, init?: RequestInit) => {
+      const url =
+        typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+      if (dropNextVote && url.endsWith('/api/v1/participant/responses')) {
+        dropNextVote = false;
+        droppedAttempts.push(JSON.parse(String(init?.body ?? '{}')) as VoteRequest);
+        return Promise.reject(new TypeError('Failed to fetch'));
+      }
+      return realFetch(input, init);
+    });
+    renderApp(['/participant']);
+
+    await screen.findByRole('heading', { level: 2, name: 'Favourite season?' });
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s-poll')));
+
+    // Only the count is public before reveal — never the tally/distribution.
+    expect(screen.getByTestId('submission-count')).toHaveTextContent('2 votes in');
+    expect(screen.queryByTestId('poll-bars')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
+    expect(screen.queryByText(/67%/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/33%/)).not.toBeInTheDocument();
+
+    const submit = screen.getByRole('button', { name: 'Submit vote' });
+    expect(submit).toBeDisabled();
+    await user.click(screen.getByRole('radio', { name: 'Spring' }));
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Could not send your vote. Check your connection and try again.',
+    );
+    expect(screen.getByRole('radio', { name: 'Spring' })).toBeChecked();
+    expect(screen.queryByTestId('vote-counted')).not.toBeInTheDocument();
+    expect(droppedAttempts).toHaveLength(1);
+    const firstAttempt = droppedAttempts[0];
+    expect(firstAttempt.block_id).toBe('poll-1');
+    expect(firstAttempt.answer).toBe('Spring');
+    expect(firstAttempt.idempotency_key.length).toBeGreaterThan(8);
+    expect(voteRequests(mockApi)).toHaveLength(0);
+
+    // Retry reuses the same idempotency key and stores exactly one vote.
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByTestId('vote-counted');
+    expect(screen.getByTestId('vote-counted')).toHaveTextContent('Vote counted');
+    expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Spring.');
+    const accepted = voteRequests(mockApi);
+    expect(accepted).toHaveLength(1);
+    expect(accepted[0]).toEqual(firstAttempt);
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.getByRole('list', { name: 'Poll options' })).toBeInTheDocument();
+
+    const session = mockApi.sessions[0];
+    expect(session.responses).toHaveLength(1);
+    // The accepted vote bumps the tally; live snapshots stay tally-free until reveal.
+    act(() => socket.emit(mockApi.publicState('s-poll')));
+    expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Spring.');
+    expect(screen.getByTestId('submission-count')).toHaveTextContent('3 votes in');
+    expect(screen.queryByTestId('poll-bars')).not.toBeInTheDocument();
+    expect(screen.queryByText(/67%/)).not.toBeInTheDocument();
+
+    session.blocks[0].state = 'closed';
+    session.revision = 7;
+    act(() => socket.emit(mockApi.publicState('s-poll')));
+    expect(screen.getByText('Voting is closed')).toBeInTheDocument();
+    expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Spring.');
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
+
+    // Reopening keeps the existing vote and still blocks a second one.
+    session.blocks[0].state = 'open';
+    session.revision = 8;
+    act(() => socket.emit(mockApi.publicState('s-poll')));
+    expect(screen.getByText('Voting is open')).toBeInTheDocument();
+    expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Spring.');
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(voteRequests(mockApi)).toHaveLength(1);
+    expect(session.responses).toHaveLength(1);
+
+    session.blocks[0].state = 'revealed';
+    session.revision = 9;
+    act(() => socket.emit(mockApi.publicState('s-poll')));
+    expect(screen.getByText('Results are in')).toBeInTheDocument();
+    const results = screen.getByTestId('poll-results');
+    expect(within(results).getByText(/67%/)).toBeInTheDocument();
+    expect(within(results).getByText(/33%/)).toBeInTheDocument();
+    expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Spring.');
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+
+    // Advancing hides the revealed results and the acknowledgement with the poll.
+    session.current_block_id = 'content-1';
+    session.blocks[1].state = 'open';
+    session.revision = 10;
+    act(() => socket.emit(mockApi.publicState('s-poll')));
+    expect(screen.getByRole('heading', { level: 2, name: 'Thanks' })).toBeInTheDocument();
+    expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('poll-bars')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('vote-counted')).not.toBeInTheDocument();
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('restores an already-counted vote from /participant/me without showing tallies', async () => {
+    const mockApi = new MockApi({
+      sessions: [
+        {
+          id: 's-voted',
+          experience_title: 'Season Showdown',
+          status: 'live',
+          join_code: 'POLL23',
+          revision: 5,
+          current_block_id: 'poll-1',
+          blocks: [
+            {
+              id: 'poll-1',
+              type: 'poll',
+              position: 0,
+              state: 'open',
+              config: { question: 'Favourite season?', options: ['Spring', 'Summer'] },
+            },
+          ],
+          participants: [{ id: 'par-1', display_name: 'Asha' }],
+          responses: [
+            {
+              id: 'resp-1',
+              participant_id: 'par-1',
+              block_id: 'poll-1',
+              answer: 'Summer',
+              idempotency_key: 'stored-key',
+            },
+          ],
+        },
+      ],
+    });
+    seedParticipantCookie(mockApi, 's-voted', { id: 'par-1', display_name: 'Asha' });
+    installGlobals(mockApi);
+    renderApp(['/participant']);
+
+    await screen.findByTestId('vote-counted');
+    expect(screen.getByTestId('vote-counted')).toHaveTextContent('Vote counted');
+    expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Summer.');
+    expect(screen.getByTestId('submission-count')).toHaveTextContent('1 vote in');
+    expect(screen.getByRole('list', { name: 'Poll options' })).toBeInTheDocument();
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('poll-bars')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
+    expect(screen.queryByText(/100%/)).not.toBeInTheDocument();
+    expect(voteRequests(mockApi)).toHaveLength(0);
+
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s-voted')));
+    expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Summer.');
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+
+    const session = mockApi.sessions[0];
+    session.blocks[0].state = 'revealed';
+    session.revision = 6;
+    act(() => socket.emit(mockApi.publicState('s-voted')));
+    expect(screen.getByTestId('poll-results')).toHaveTextContent('Summer');
+    expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Summer.');
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+  });
+
+  it('retries a 503 busy response with the same idempotency key', async () => {
+    const user = userEvent.setup();
+    const mockApi = new MockApi({
+      sessions: [
+        {
+          id: 's-busy',
+          experience_title: 'Busy Poll',
+          status: 'live',
+          join_code: 'BUSY23',
+          revision: 2,
+          current_block_id: 'poll-1',
+          blocks: [
+            {
+              id: 'poll-1',
+              type: 'poll',
+              position: 0,
+              state: 'open',
+              config: { question: 'Pick one', options: ['Alpha', 'Beta'] },
+            },
+          ],
+          participants: [{ id: 'par-1', display_name: 'Asha' }],
+        },
+      ],
+    });
+    seedParticipantCookie(mockApi, 's-busy', { id: 'par-1', display_name: 'Asha' });
+    mockApi.forceError({
+      method: 'POST',
+      pathIncludes: '/api/v1/participant/responses',
+      status: 503,
+      code: 'busy',
+      message: 'The server is busy. Please try again.',
+    });
+    installGlobals(mockApi);
+    renderApp(['/participant']);
+
+    await screen.findByRole('heading', { level: 2, name: 'Pick one' });
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s-busy')));
+
+    await user.click(screen.getByRole('radio', { name: 'Beta' }));
+    await user.click(screen.getByRole('button', { name: 'Submit vote' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The server is busy. Please try again.',
+    );
+    expect(screen.getByRole('button', { name: 'Try again' })).toBeInTheDocument();
+    expect(screen.queryByTestId('vote-counted')).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await screen.findByTestId('vote-counted');
+    expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Beta.');
+    const attempts = voteRequests(mockApi);
+    expect(attempts).toHaveLength(2);
+    expect(attempts[0].answer).toBe('Beta');
+    expect(attempts[1]).toEqual(attempts[0]);
+    expect(mockApi.sessions[0].responses).toHaveLength(1);
+  });
+
+  it('treats already_submitted from another tab as counted with the stored answer', async () => {
+    const user = userEvent.setup();
+    const mockApi = new MockApi({
+      sessions: [
+        {
+          id: 's-race',
+          experience_title: 'Race Poll',
+          status: 'live',
+          join_code: 'RACE23',
+          revision: 2,
+          current_block_id: 'poll-1',
+          blocks: [
+            {
+              id: 'poll-1',
+              type: 'poll',
+              position: 0,
+              state: 'open',
+              config: { question: 'Pick one', options: ['Alpha', 'Beta'] },
+            },
+          ],
+          participants: [{ id: 'par-1', display_name: 'Asha' }],
+        },
+      ],
+    });
+    seedParticipantCookie(mockApi, 's-race', { id: 'par-1', display_name: 'Asha' });
+    installGlobals(mockApi);
+    renderApp(['/participant']);
+
+    await screen.findByRole('heading', { level: 2, name: 'Pick one' });
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s-race')));
+
+    // Another tab for this participant stores a vote before this form submits.
+    const session = mockApi.sessions[0];
+    session.responses.push({
+      id: 'resp-other-tab',
+      session_id: 's-race',
+      participant_id: 'par-1',
+      block_id: 'poll-1',
+      answer: 'Beta',
+      idempotency_key: 'other-tab-key',
+      request_hash: 'other',
+      created_at: '2026-01-01T00:10:00.000Z',
+    });
+    session.tallies['poll-1'] = { Alpha: 0, Beta: 1 };
+    session.revision = 3;
+
+    await user.click(screen.getByRole('radio', { name: 'Alpha' }));
+    await user.click(screen.getByRole('button', { name: 'Submit vote' }));
+    await screen.findByTestId('vote-counted');
+    expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Beta.');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(session.responses).toHaveLength(1);
+    expect(voteRequests(mockApi)).toHaveLength(1);
+  });
+
+  it('maps invalid_answer and idempotency_key_reused, uses a fresh key after rejection, and handles closing before submit', async () => {
+    const user = userEvent.setup();
+    const mockApi = new MockApi({
+      sessions: [
+        {
+          id: 's-errors',
+          experience_title: 'Error Poll',
+          status: 'live',
+          join_code: 'ERR234',
+          revision: 2,
+          current_block_id: 'poll-1',
+          blocks: [
+            {
+              id: 'poll-1',
+              type: 'poll',
+              position: 0,
+              state: 'open',
+              config: { question: 'Pick one', options: ['Alpha', 'Beta'] },
+            },
+          ],
+          participants: [{ id: 'par-1', display_name: 'Asha' }],
+        },
+      ],
+    });
+    seedParticipantCookie(mockApi, 's-errors', { id: 'par-1', display_name: 'Asha' });
+    mockApi.forceError({
+      method: 'POST',
+      pathIncludes: '/api/v1/participant/responses',
+      status: 422,
+      code: 'invalid_answer',
+      message: 'Invalid answer.',
+    });
+    mockApi.forceError({
+      method: 'POST',
+      pathIncludes: '/api/v1/participant/responses',
+      status: 409,
+      code: 'idempotency_key_reused',
+      message: 'Key reused.',
+    });
+    installGlobals(mockApi);
+    renderApp(['/participant']);
+
+    await screen.findByRole('heading', { level: 2, name: 'Pick one' });
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s-errors')));
+
+    await user.click(screen.getByRole('radio', { name: 'Alpha' }));
+    await user.click(screen.getByRole('button', { name: 'Submit vote' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'That option is not available anymore. Pick another option.',
+    );
+    expect(screen.getByRole('button', { name: 'Submit vote' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Submit vote' }));
+    await waitFor(() =>
+      expect(screen.getByRole('alert')).toHaveTextContent(
+        "We couldn't confirm your vote. Please submit again.",
+      ),
+    );
+    expect(screen.queryByTestId('vote-counted')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Submit vote' })).toBeInTheDocument();
+
+    // Closing the poll before the fresh submit reaches the server is a clean state error.
+    const session = mockApi.sessions[0];
+    session.blocks[0].state = 'closed';
+    session.revision = 3;
+    await user.click(screen.getByRole('button', { name: 'Submit vote' }));
+    await waitFor(() => expect(screen.getByText('Voting is closed')).toBeInTheDocument());
+    expect(screen.queryByTestId('vote-counted')).not.toBeInTheDocument();
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    const attempts = voteRequests(mockApi);
+    expect(attempts).toHaveLength(3);
+    const keys = new Set(attempts.map((attempt) => attempt.idempotency_key));
+    expect(keys.size).toBe(3);
+  });
+
+  it('hides voting with a paused notice while paused and restores it on resume', async () => {
+    const mockApi = new MockApi({
+      sessions: [
+        {
+          id: 's-paused',
+          experience_title: 'Pause Poll',
+          status: 'live',
+          join_code: 'PAUS23',
+          revision: 2,
+          current_block_id: 'poll-1',
+          blocks: [
+            {
+              id: 'poll-1',
+              type: 'poll',
+              position: 0,
+              state: 'open',
+              config: { question: 'Pick one', options: ['Alpha', 'Beta'] },
+            },
+          ],
+          participants: [{ id: 'par-1', display_name: 'Asha' }],
+        },
+      ],
+    });
+    seedParticipantCookie(mockApi, 's-paused', { id: 'par-1', display_name: 'Asha' });
+    installGlobals(mockApi);
+    renderApp(['/participant']);
+
+    await screen.findByRole('heading', { level: 2, name: 'Pick one' });
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s-paused')));
+    expect(screen.getByRole('radio', { name: 'Alpha' })).toBeInTheDocument();
+
+    const session = mockApi.sessions[0];
+    session.status = 'paused';
+    session.revision = 3;
+    act(() => socket.emit(mockApi.publicState('s-paused')));
+    expect(screen.getByText('Session paused')).toBeInTheDocument();
+    expect(screen.getByTestId('vote-paused')).toHaveTextContent(
+      'Voting is paused. You can vote when the host resumes.',
+    );
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('poll-bars')).not.toBeInTheDocument();
+
+    session.status = 'live';
+    session.revision = 4;
+    act(() => socket.emit(mockApi.publicState('s-paused')));
+    expect(screen.queryByText('Session paused')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('vote-paused')).not.toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: 'Alpha' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Submit vote' })).toBeDisabled();
   });
 });

@@ -320,6 +320,83 @@ describe('host control room', () => {
     expect(view.router.state.location.pathname).toBe('/sessions/s2/control');
   });
 
+  it('updates the live host tally from vote WebSocket snapshots and keeps tallies through reveal', async () => {
+    const user = userEvent.setup();
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 's4',
+          experience_title: 'Live Poll',
+          status: 'live',
+          join_code: 'VOTE23',
+          revision: 5,
+          current_block_id: 'poll-1',
+          blocks: [
+            {
+              id: 'poll-1',
+              type: 'poll',
+              position: 0,
+              state: 'open',
+              config: { question: 'Favourite season?', options: ['Spring', 'Summer'] },
+            },
+          ],
+          participants: [
+            { id: 'par-1', display_name: 'Asha' },
+            { id: 'par-2', display_name: 'Ben' },
+          ],
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/s4/control']);
+
+    await screen.findByRole('heading', { level: 1, name: 'Live Poll' });
+    expect(screen.getByTestId('live-tally-count')).toHaveTextContent('0 votes in');
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    expect(socket.url).toBe('ws://localhost:3000/ws/v1/host/s4');
+    act(() => socket.open());
+    act(() =>
+      socket.emit(mockApi.hostState('s4', { connectedCount: 2, connectedIds: ['par-1', 'par-2'] })),
+    );
+
+    // First vote arrives over the host WebSocket (no REST refetch needed).
+    const session = mockApi.sessions[0];
+    session.tallies['poll-1'] = { Spring: 1, Summer: 0 };
+    session.revision = 6;
+    act(() =>
+      socket.emit(mockApi.hostState('s4', { connectedCount: 2, connectedIds: ['par-1', 'par-2'] })),
+    );
+    expect(screen.getByTestId('live-tally-count')).toHaveTextContent('1 vote in');
+    const liveTally = screen.getByTestId('live-tally');
+    expect(within(liveTally).getByText(/100%/)).toBeInTheDocument();
+    expect(screen.getByTestId('poll-tally-poll-1')).toHaveTextContent('1 vote in');
+
+    // Second vote updates the live tally again.
+    session.tallies['poll-1'] = { Spring: 1, Summer: 1 };
+    session.revision = 7;
+    act(() =>
+      socket.emit(mockApi.hostState('s4', { connectedCount: 2, connectedIds: ['par-1', 'par-2'] })),
+    );
+    expect(screen.getByTestId('live-tally-count')).toHaveTextContent('2 votes in');
+    expect(within(liveTally).getAllByText(/50%/)).toHaveLength(2);
+    expect(
+      mockApi.requests.filter(
+        (request) => request.method === 'GET' && request.path === '/api/v1/sessions/s4',
+      ),
+    ).toHaveLength(1);
+
+    // Reveal keeps the host-only tally visible and switches the controls/message.
+    await user.click(screen.getByRole('button', { name: 'Reveal results' }));
+    await screen.findByText(/Results are revealed on participant and Present screens/);
+    expect(session.blocks[0].state).toBe('revealed');
+    expect(screen.getByTestId('live-tally-count')).toHaveTextContent('2 votes in');
+    expect(screen.getByTestId('live-tally')).toHaveTextContent('Spring');
+    expect(screen.getByTestId('live-tally')).toHaveTextContent('Summer');
+    expect(screen.queryByRole('button', { name: 'Reveal results' })).not.toBeInTheDocument();
+  });
+
   it('shows an action error, refetches the host state, and recovers on retry', async () => {
     const user = userEvent.setup();
     const mockApi = new MockApi({

@@ -6,7 +6,9 @@ import {
   SESSION_STATUS_LABEL,
   controlErrorMessage,
   formatSessionTime,
+  isVoteRetryable,
   joinErrorMessage,
+  voteErrorMessage,
 } from './sessionUi';
 
 describe('session UI helpers', () => {
@@ -45,6 +47,34 @@ describe('session UI helpers', () => {
     expect(controlErrorMessage(new Error('boom'))).toBe(
       'Could not update the session. Please try again.',
     );
+  });
+
+  it('maps vote API errors and classifies retryable failures', () => {
+    expect(voteErrorMessage(new ApiError(409, 'block_not_open', 'Not open.'))).toBe(
+      "This poll isn't open yet. Wait for the host to open it.",
+    );
+    expect(voteErrorMessage(new ApiError(409, 'block_closed', 'Closed.'))).toBe(
+      'Voting is closed for this poll.',
+    );
+    expect(voteErrorMessage(new ApiError(409, 'already_revealed', 'Revealed.'))).toBe(
+      'These results have already been revealed.',
+    );
+    expect(voteErrorMessage(new ApiError(409, 'session_paused', 'Paused.'))).toBe(
+      'The session is paused. You can vote when the host resumes.',
+    );
+    expect(voteErrorMessage(new ApiError(409, 'already_submitted', 'Voted.'))).toBe('Voted.');
+    expect(voteErrorMessage(new ApiError(422, 'invalid_answer', 'Bad answer.'))).toBe(
+      'That option is not available anymore. Pick another option.',
+    );
+    expect(voteErrorMessage(new ApiError(503, 'busy', 'Busy.'))).toBe(
+      'The server is busy. Please try again.',
+    );
+    expect(voteErrorMessage(new Error('network down'))).toBe(
+      'Could not send your vote. Check your connection and try again.',
+    );
+    expect(isVoteRetryable(new ApiError(503, 'busy', 'Busy.'))).toBe(true);
+    expect(isVoteRetryable(new ApiError(409, 'block_closed', 'Closed.'))).toBe(false);
+    expect(isVoteRetryable(new TypeError('Failed to fetch'))).toBe(true);
   });
 
   it('formats status/state labels and timestamps', () => {
