@@ -1,6 +1,31 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type APIRequestContext, type Page } from '@playwright/test';
 
 const DRAFT_CARDS = 'ul[aria-label="Draft blocks"] > li';
+
+interface VotePayload {
+  block_id: string;
+  answer: string;
+  idempotency_key: string;
+}
+
+interface VoteApiResult {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+/** Calls the vote endpoint with a phone's shared cookies and a fresh CSRF header. */
+async function submitVoteViaApi(
+  context: APIRequestContext,
+  payload: VotePayload,
+): Promise<VoteApiResult> {
+  const csrfResponse = await context.get('/api/v1/csrf');
+  const csrf = (await csrfResponse.json()) as { csrf_token: string };
+  const response = await context.post('/api/v1/participant/responses', {
+    headers: { 'X-CSRF-Token': csrf.csrf_token },
+    data: payload,
+  });
+  return { status: response.status(), body: (await response.json()) as Record<string, unknown> };
+}
 
 test('launches a session, joins two phones over WebSocket, and drives Present through every state', async ({
   page,
@@ -136,7 +161,7 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   await expect(phoneB.getByTestId('participant-lobby')).toBeVisible();
   await expect(phoneB.getByText('Waiting for the host to start')).toBeVisible();
 
-  // Phones have no navigation, voting controls or text inputs in M3.
+  // Phones have no navigation, voting controls or text inputs in the lobby.
   for (const phone of [phoneA, phoneB]) {
     await expect(phone.getByRole('button')).toHaveCount(0);
     await expect(phone.getByRole('link')).toHaveCount(0);
@@ -190,31 +215,176 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
     await expect(view.getByRole('radio')).toHaveCount(0);
   }
 
-  // Open the poll: options appear read-only, still no voting controls in M3.
+  // Open the poll: phones get voting controls; Present stays read-only.
   await page.getByRole('button', { name: 'Open poll' }).click();
   await expect(page.getByRole('button', { name: 'Close poll' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Reveal results' })).toBeVisible();
-  for (const view of [presentPage, phoneA, phoneB]) {
-    await expect(view.getByText('Voting is open')).toBeVisible();
-    const options = view.getByRole('list', { name: 'Poll options' });
-    await expect(options.getByText('Option 1')).toBeVisible();
-    await expect(options.getByText('Option 2')).toBeVisible();
-    await expect(view.getByTestId('submission-count')).toHaveText('0 votes in');
-    await expect(view.getByTestId('poll-waiting')).toHaveCount(0);
-    await expect(view.getByTestId('poll-results')).toHaveCount(0);
-    await expect(view.getByRole('button')).toHaveCount(0);
-    await expect(view.getByRole('radio')).toHaveCount(0);
+  await expect(presentPage.getByText('Voting is open')).toBeVisible();
+  const presentOptions = presentPage.getByRole('list', { name: 'Poll options' });
+  await expect(presentOptions.getByText('Option 1')).toBeVisible();
+  await expect(presentOptions.getByText('Option 2')).toBeVisible();
+  await expect(presentPage.getByTestId('submission-count')).toHaveText('0 votes in');
+  await expect(presentPage.getByTestId('poll-waiting')).toHaveCount(0);
+  await expect(presentPage.getByTestId('poll-results')).toHaveCount(0);
+  await expect(presentPage.getByRole('button')).toHaveCount(0);
+  await expect(presentPage.getByRole('radio')).toHaveCount(0);
+  await expect(presentPage.getByText(/\(\d+%\)/)).toHaveCount(0);
+  for (const phone of [phoneA, phoneB]) {
+    await expect(phone.getByText('Voting is open')).toBeVisible();
+    await expect(phone.getByRole('radio', { name: 'Option 1' })).toBeVisible();
+    await expect(phone.getByRole('radio', { name: 'Option 2' })).toBeVisible();
+    await expect(phone.getByRole('button', { name: 'Submit vote' })).toBeDisabled();
+    await expect(phone.getByTestId('submission-count')).toHaveText('0 votes in');
+    await expect(phone.getByTestId('poll-waiting')).toHaveCount(0);
+    await expect(phone.getByTestId('poll-results')).toHaveCount(0);
+    await expect(phone.getByTestId('poll-bars')).toHaveCount(0);
+    await expect(phone.getByText(/\(\d+%\)/)).toHaveCount(0);
   }
 
-  // Close, then reveal: read-only distribution bars appear on every public screen.
+  // Asha's first submit loses the response (simulated dropped connection): the form
+  // keeps her selection and retries with the same idempotency key; exactly one vote lands.
+  const phoneAVoteBodies: VotePayload[] = [];
+  let dropFirstVote = true;
+  await phoneA.route('**/api/v1/participant/responses', async (route) => {
+    phoneAVoteBodies.push(route.request().postDataJSON() as VotePayload);
+    if (dropFirstVote) {
+      dropFirstVote = false;
+      await route.abort('failed');
+      return;
+    }
+    await route.continue();
+  });
+  await phoneA.getByRole('radio', { name: 'Option 1' }).check();
+  await expect(phoneA.getByRole('button', { name: 'Submit vote' })).toBeEnabled();
+  await phoneA.getByRole('button', { name: 'Submit vote' }).click();
+  await expect(phoneA.getByRole('alert')).toContainText(
+    'Could not send your vote. Check your connection and try again.',
+  );
+  await expect(phoneA.getByRole('radio', { name: 'Option 1' })).toBeChecked();
+  await expect(phoneA.getByTestId('vote-counted')).toHaveCount(0);
+  await expect(phoneA.getByRole('button', { name: 'Try again' })).toBeVisible();
+  await phoneA.getByRole('button', { name: 'Try again' }).click();
+  await expect(phoneA.getByTestId('vote-counted')).toContainText('You voted for Option 1.');
+  await expect(phoneA.getByRole('button')).toHaveCount(0);
+  await expect(phoneA.getByRole('radio')).toHaveCount(0);
+  await expect(phoneA.getByRole('list', { name: 'Poll options' })).toBeVisible();
+  await phoneA.unroute('**/api/v1/participant/responses');
+  expect(phoneAVoteBodies).toHaveLength(2);
+  const voteA = phoneAVoteBodies[0];
+  expect(voteA.answer).toBe('Option 1');
+  expect(voteA.block_id).not.toBe('');
+  expect(phoneAVoteBodies[1]).toEqual(voteA);
+
+  // Host live tally updates over WebSocket; public screens still show no distribution.
+  await expect(page.getByTestId('live-tally-count')).toHaveText('1 vote in');
+  const liveTally = page.getByTestId('live-tally');
+  await expect(liveTally.getByRole('listitem').filter({ hasText: 'Option 1' })).toContainText(
+    '1 (100%)',
+  );
+  await expect(liveTally.getByRole('listitem').filter({ hasText: 'Option 2' })).toContainText(
+    '0 (0%)',
+  );
+  await expect(page.getByTestId(`poll-tally-${voteA.block_id}`)).toContainText('1 vote in');
+  for (const view of [presentPage, phoneA, phoneB]) {
+    await expect(view.getByTestId('submission-count')).toHaveText('1 vote in');
+    await expect(view.getByTestId('poll-results')).toHaveCount(0);
+    await expect(view.getByTestId('poll-bars')).toHaveCount(0);
+    await expect(view.getByText(/\(\d+%\)/)).toHaveCount(0);
+  }
+  await expect(phoneA.getByTestId('vote-counted')).toContainText('You voted for Option 1.');
+  await expect(phoneB.getByRole('radio', { name: 'Option 2' })).toBeVisible();
+
+  // Close the poll before Ben votes: voting disappears and the server rejects a closed-vote attempt.
   await page.getByRole('button', { name: 'Close poll' }).click();
   await expect(page.getByRole('button', { name: 'Reopen poll' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Reveal results' })).toBeVisible();
+  await expect(phoneB.getByText('Voting is closed')).toBeVisible();
+  await expect(phoneB.getByRole('radio')).toHaveCount(0);
+  await expect(phoneB.getByRole('button')).toHaveCount(0);
+  await expect(phoneB.getByTestId('poll-results')).toHaveCount(0);
+  await expect(phoneA.getByText('Voting is closed')).toBeVisible();
+  await expect(phoneA.getByTestId('vote-counted')).toContainText('You voted for Option 1.');
+  await expect(presentPage.getByText('Voting is closed')).toBeVisible();
+  await expect(presentPage.getByTestId('poll-results')).toHaveCount(0);
+  const closedAttempt = await submitVoteViaApi(phoneBContext.request, {
+    block_id: voteA.block_id,
+    answer: 'Option 2',
+    idempotency_key: 'closed-attempt-key-0001',
+  });
+  expect(closedAttempt.status).toBe(409);
+  expect((closedAttempt.body.error as { code: string }).code).toBe('block_closed');
+
+  // Reopen: Asha stays locked to her counted vote; Ben can now vote from his phone.
+  await page.getByRole('button', { name: 'Reopen poll' }).click();
+  await expect(page.getByRole('button', { name: 'Close poll' })).toBeVisible();
+  await expect(phoneA.getByText('Voting is open')).toBeVisible();
+  await expect(phoneA.getByTestId('vote-counted')).toContainText('You voted for Option 1.');
+  await expect(phoneA.getByRole('radio')).toHaveCount(0);
+  await expect(phoneA.getByRole('button')).toHaveCount(0);
+  await expect(phoneB.getByText('Voting is open')).toBeVisible();
+  await expect(phoneB.getByRole('radio', { name: 'Option 2' })).toBeVisible();
+  await expect(phoneB.getByRole('button', { name: 'Submit vote' })).toBeDisabled();
+
+  const phoneBVoteBodies: VotePayload[] = [];
+  phoneB.on('request', (request) => {
+    if (request.method() === 'POST' && request.url().endsWith('/api/v1/participant/responses')) {
+      phoneBVoteBodies.push(request.postDataJSON() as VotePayload);
+    }
+  });
+  await phoneB.getByRole('radio', { name: 'Option 2' }).check();
+  await phoneB.getByRole('button', { name: 'Submit vote' }).click();
+  await expect(phoneB.getByTestId('vote-counted')).toContainText('You voted for Option 2.');
+  await expect(phoneB.getByRole('radio')).toHaveCount(0);
+  await expect(phoneB.getByRole('button')).toHaveCount(0);
+  expect(phoneBVoteBodies).toHaveLength(1);
+  const voteB = phoneBVoteBodies[0];
+  expect(voteB.answer).toBe('Option 2');
+
+  // Host live tally shows two votes split 50/50; public screens stay tally-free.
+  await expect(page.getByTestId('live-tally-count')).toHaveText('2 votes in');
+  await expect(liveTally.getByRole('listitem').filter({ hasText: 'Option 1' })).toContainText(
+    '1 (50%)',
+  );
+  await expect(liveTally.getByRole('listitem').filter({ hasText: 'Option 2' })).toContainText(
+    '1 (50%)',
+  );
+  await expect(page.getByTestId(`poll-tally-${voteA.block_id}`)).toContainText('2 votes in');
   for (const view of [presentPage, phoneA, phoneB]) {
-    await expect(view.getByText('Voting is closed')).toBeVisible();
+    await expect(view.getByTestId('submission-count')).toHaveText('2 votes in');
     await expect(view.getByTestId('poll-results')).toHaveCount(0);
+    await expect(view.getByTestId('poll-bars')).toHaveCount(0);
+    await expect(view.getByText('Results are in')).toHaveCount(0);
+    await expect(view.getByText(/\(\d+%\)/)).toHaveCount(0);
   }
 
+  // Idempotent replay returns the stored vote (200), key reuse and a duplicate answer are rejected (409).
+  const replay = await submitVoteViaApi(phoneBContext.request, voteB);
+  expect(replay.status).toBe(200);
+  expect(replay.body).toMatchObject({
+    block_id: voteB.block_id,
+    answer: 'Option 2',
+    replayed: true,
+  });
+  const keyReuse = await submitVoteViaApi(phoneBContext.request, {
+    ...voteB,
+    answer: 'Option 1',
+  });
+  expect(keyReuse.status).toBe(409);
+  expect((keyReuse.body.error as { code: string }).code).toBe('idempotency_key_reused');
+  const duplicate = await submitVoteViaApi(phoneBContext.request, {
+    block_id: voteB.block_id,
+    answer: 'Option 2',
+    idempotency_key: 'duplicate-attempt-key-0001',
+  });
+  expect(duplicate.status).toBe(409);
+  expect(duplicate.body.error).toMatchObject({
+    code: 'already_submitted',
+    details: { existing_answer: 'Option 2' },
+  });
+  await expect(page.getByTestId('live-tally-count')).toHaveText('2 votes in');
+  await expect(presentPage.getByTestId('submission-count')).toHaveText('2 votes in');
+
+  // Reveal: distribution bars appear on every public screen; voting stays closed.
   await page.getByRole('button', { name: 'Reveal results' }).click();
   await expect(page.getByRole('button', { name: 'Reopen poll' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Reveal results' })).toHaveCount(0);
@@ -225,24 +395,32 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
     await expect(view.getByText('Results are in')).toBeVisible();
     const results = view.getByTestId('poll-results');
     await expect(results.getByRole('list', { name: 'Revealed results' })).toBeVisible();
-    for (const option of ['Option 1', 'Option 2']) {
-      const row = results.getByRole('listitem').filter({ hasText: option });
-      await expect(row).toContainText('0 (0%)');
-    }
-    await expect(view.getByTestId('submission-count')).toHaveText('0 votes in');
+    await expect(results.getByRole('listitem').filter({ hasText: 'Option 1' })).toContainText(
+      '1 (50%)',
+    );
+    await expect(results.getByRole('listitem').filter({ hasText: 'Option 2' })).toContainText(
+      '1 (50%)',
+    );
+    await expect(view.getByTestId('submission-count')).toHaveText('2 votes in');
     await expect(view.getByRole('button')).toHaveCount(0);
+    await expect(view.getByRole('radio')).toHaveCount(0);
   }
+  await expect(phoneA.getByTestId('vote-counted')).toContainText('You voted for Option 1.');
+  await expect(phoneB.getByTestId('vote-counted')).toContainText('You voted for Option 2.');
+  await expect(page.getByTestId('live-tally-count')).toHaveText('2 votes in');
 
-  // Advance to the content block: revealed results disappear everywhere.
+  // Advance to the content block: revealed results disappear everywhere with the poll.
   await page.getByRole('button', { name: 'Next block' }).click();
   await expect(page.getByText('3 of 3')).toBeVisible();
   await expect(page.getByRole('button', { name: 'Next block' })).toBeDisabled();
   for (const view of [presentPage, phoneA, phoneB]) {
     await expect(view.getByRole('heading', { level: 2, name: 'Content' })).toBeVisible();
     await expect(view.getByTestId('poll-results')).toHaveCount(0);
+    await expect(view.getByTestId('poll-bars')).toHaveCount(0);
     await expect(view.getByText('Results are in')).toHaveCount(0);
     await expect(view.getByText('New poll')).toHaveCount(0);
     await expect(view.getByRole('list', { name: 'Poll options' })).toHaveCount(0);
+    await expect(view.getByTestId('vote-counted')).toHaveCount(0);
   }
 
   // Pause and resume propagate to Present and phones.
@@ -301,12 +479,13 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   await presentPage.close();
 
   expect(pageErrors).toEqual([]);
-  // Signed-out probes to /auth/me and /participant/me return 401, which the
-  // browser logs as a failed resource; no other console errors are allowed.
+  // Signed-out probes to /auth/me and /participant/me return 401, and the deliberate
+  // dropped vote request logs net::ERR_FAILED; no other console errors are allowed.
   expect(
     consoleErrors.filter(
       (message) =>
-        !message.includes('Failed to load resource: the server responded with a status of 401'),
+        !message.includes('Failed to load resource: the server responded with a status of 401') &&
+        !message.includes('Failed to load resource: net::ERR_FAILED'),
     ),
   ).toEqual([]);
 });
