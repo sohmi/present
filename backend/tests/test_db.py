@@ -326,7 +326,7 @@ async def test_concurrent_writes_without_lock_wait_on_sqlite_and_serialize(
             active = 0
             max_active = 0
             a_started = asyncio.Event()
-            finished: dict[str, float] = {}
+            completion_order: list[str] = []
 
             async def work_a(conn: AsyncConnection) -> None:
                 nonlocal active, max_active
@@ -353,16 +353,17 @@ async def test_concurrent_writes_without_lock_wait_on_sqlite_and_serialize(
             async def run_b() -> None:
                 await a_started.wait()
                 await write_tx(engine, work_b, session_id="session-b")
-                finished["B"] = time.monotonic()
+                completion_order.append("B")
 
             async def run_a() -> None:
                 await write_tx(engine, work_a, session_id="session-a")
-                finished["A"] = time.monotonic()
+                completion_order.append("A")
 
             await asyncio.gather(run_a(), run_b())
 
             assert max_active == 1
-            assert finished["B"] > finished["A"]
+            # Avoid wall-clock comparisons: Windows time.monotonic() ticks coarsely.
+            assert completion_order == ["A", "B"]
 
             messages = log.logged
             assert messages.count("BEGIN IMMEDIATE") == 2
