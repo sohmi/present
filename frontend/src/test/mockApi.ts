@@ -1,4 +1,20 @@
-import type { ExperienceDraft, ExperienceSummary, User } from '../lib/api';
+import type {
+  BlockState,
+  ExperienceDraft,
+  ExperienceSummary,
+  HostBlock,
+  HostParticipant,
+  HostSessionState,
+  ParticipantInfo,
+  PollDistribution,
+  PollStat,
+  PublicBlock,
+  PublicSessionState,
+  SessionAction,
+  SessionStatus,
+  SessionSummary,
+  User,
+} from '../lib/api';
 import {
   BLOCK_TYPES,
   validateAndNormalizeBlock,
@@ -17,10 +33,76 @@ export interface SeedAccount {
   display_name?: string;
 }
 
+export type SeedBlock = Block & { state?: BlockState };
+
+export interface SeedParticipant {
+  id?: string;
+  display_name: string;
+  joined_at?: string;
+  connected?: boolean;
+}
+
+export interface SeedSessionOptions {
+  id?: string;
+  experience_id?: string;
+  experience_title: string;
+  blocks?: SeedBlock[];
+  status?: SessionStatus;
+  current_block_id?: string | null;
+  join_code?: string;
+  published_revision?: number;
+  revision?: number;
+  participants?: SeedParticipant[];
+  poll_tallies?: Record<string, Record<string, number>>;
+  created_at?: string;
+  started_at?: string | null;
+  ended_at?: string | null;
+}
+
+export interface MockPresence {
+  connectedCount: number;
+  connectedIds: string[];
+}
+
+export interface MockSession {
+  id: string;
+  experience_id: string;
+  experience_title: string;
+  published_revision: number;
+  status: SessionStatus;
+  join_code: string;
+  current_block_id: string | null;
+  revision: number;
+  created_at: string;
+  started_at: string | null;
+  ended_at: string | null;
+  blocks: HostBlock[];
+  participants: HostParticipant[];
+  tallies: Record<string, Record<string, number>>;
+}
+
+const SESSION_ACTIONS: readonly SessionAction[] = [
+  'next',
+  'previous',
+  'open',
+  'close',
+  'reveal',
+  'pause',
+  'resume',
+  'end',
+];
+
+const SESSION_STATUSES: readonly SessionStatus[] = ['lobby', 'live', 'paused', 'ended'];
+
+const JOIN_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+type MockActionResult = { ok: true } | { ok: false; status: number; code: string; message: string };
+
 export interface MockApiOptions {
   user?: User;
   accounts?: SeedAccount[];
   experiences?: Array<Partial<ExperienceDraft> & { title: string }>;
+  sessions?: SeedSessionOptions[];
   csrfToken?: string;
   password?: string;
 }
@@ -185,12 +267,17 @@ export class MockApi {
   user: User | null = null;
   accounts: Account[] = [];
   experiences: ExperienceDraft[] = [];
+  sessions: MockSession[] = [];
+  participant: { participant: ParticipantInfo; sessionId: string } | null = null;
+  /** Overrides presence returned by REST host-state calls (for host presence tests). */
+  restPresence: Record<string, MockPresence> = {};
   requests: RecordedRequest[] = [];
   csrfToken: string;
 
   private forcedErrors: ForcedError[] = [];
   private idCounter = 0;
   private clock = 0;
+  private joinCodeCounter = 0;
 
   constructor(options: MockApiOptions = {}) {
     this.csrfToken = options.csrfToken ?? 'csrf-token-1';
@@ -219,6 +306,9 @@ export class MockApi {
         published_snapshot: seed.published_snapshot ?? null,
       };
       this.experiences.push(draft);
+    }
+    for (const seed of options.sessions ?? []) {
+      this.addSession(seed);
     }
   }
 
@@ -255,6 +345,409 @@ export class MockApi {
     }
     experience.draft_version += 1;
     experience.updated_at = this.nextTimestamp();
+  }
+
+  addSession(seed: SeedSessionOptions): MockSession {
+    const id = seed.id ?? this.nextId('ses');
+    const status = seed.status ?? 'lobby';
+    const rawBlocks = seed.blocks ?? [];
+    const provisionalCurrent =
+      seed.current_block_id !== undefined
+        ? seed.current_block_id
+        : status === 'lobby'
+          ? null
+          : (rawBlocks[0]?.id ?? null);
+    const blocks: HostBlock[] = rawBlocks
+      .map((block, index) => ({
+        id: block.id,
+        position: index,
+        type: block.type,
+        config: this.clone(block.config),
+        state:
+          block.state ??
+          (block.id === provisionalCurrent && block.type !== 'poll' ? 'open' : 'pending'),
+      }))
+      .sort((a, b) => a.position - b.position || a.id.localeCompare(b.id)) as HostBlock[];
+
+    let joinCode = seed.join_code ?? '';
+    if (!joinCode) {
+      do {
+        joinCode = this.nextJoinCode();
+      } while (
+        this.sessions.some(
+          (session) => session.join_code === joinCode && session.status !== 'ended',
+        )
+      );
+    }
+
+    const session: MockSession = {
+      id,
+      experience_id: seed.experience_id ?? this.nextId('exp'),
+      experience_title: seed.experience_title,
+      published_revision: seed.published_revision ?? 1,
+      status,
+      join_code: joinCode,
+      current_block_id: provisionalCurrent,
+      revision: seed.revision ?? 0,
+      created_at: seed.created_at ?? this.nextTimestamp(),
+      started_at: seed.started_at ?? null,
+      ended_at: seed.ended_at ?? null,
+      blocks,
+      participants: [],
+      tallies: seed.poll_tallies ? this.clone(seed.poll_tallies) : {},
+    };
+    this.sessions.push(session);
+    for (const participant of seed.participants ?? []) {
+      this.addParticipant(id, participant);
+    }
+    return session;
+  }
+
+  addParticipant(sessionId: string, seed: SeedParticipant): HostParticipant {
+    const session = this.findSession(sessionId);
+    if (!session) {
+      throw new Error(`Unknown session ${sessionId}`);
+    }
+    const participant: HostParticipant = {
+      id: seed.id ?? this.nextId('par'),
+      display_name: seed.display_name,
+      joined_at: seed.joined_at ?? this.nextTimestamp(),
+      connected: seed.connected ?? false,
+    };
+    session.participants.push(participant);
+    if (participant.connected) {
+      const presence = this.restPresence[sessionId] ?? { connectedCount: 0, connectedIds: [] };
+      if (!presence.connectedIds.includes(participant.id)) {
+        this.restPresence[sessionId] = {
+          connectedCount: presence.connectedCount + 1,
+          connectedIds: [...presence.connectedIds, participant.id],
+        };
+      }
+    }
+    return this.clone(participant);
+  }
+
+  hostState(sessionId: string, presenceOverride?: MockPresence | null): HostSessionState {
+    const session = this.findSession(sessionId);
+    if (!session) {
+      throw new Error(`Unknown session ${sessionId}`);
+    }
+    const presence =
+      presenceOverride !== undefined
+        ? presenceOverride
+        : (this.restPresence[sessionId] ?? { connectedCount: 0, connectedIds: [] });
+    const connectedIds = new Set(presence?.connectedIds ?? []);
+    const pollStats: Record<string, PollStat> = {};
+    for (const block of session.blocks) {
+      if (block.type !== 'poll') {
+        continue;
+      }
+      const rawCounts = session.tallies[block.id] ?? {};
+      const counts: Record<string, number> = {};
+      for (const option of block.config.options) {
+        const value = rawCounts[option];
+        counts[option] = typeof value === 'number' ? value : 0;
+      }
+      const total = Object.values(counts).reduce((sum, value) => sum + value, 0);
+      pollStats[block.id] = { submission_count: total, tally: { counts, total } };
+    }
+    return {
+      session_id: session.id,
+      experience_id: session.experience_id,
+      experience_title: session.experience_title,
+      published_revision: session.published_revision,
+      join_code: session.join_code,
+      join_url: this.joinUrl(session.join_code),
+      status: session.status,
+      revision: session.revision,
+      current_block_id: session.current_block_id,
+      blocks: this.clone(session.blocks),
+      participant_count: session.participants.length,
+      connected_count: presence ? presence.connectedCount : 0,
+      participants: session.participants.map((participant) => ({
+        ...participant,
+        connected: connectedIds.has(participant.id),
+      })),
+      poll_stats: pollStats,
+    };
+  }
+
+  publicState(sessionId: string): PublicSessionState {
+    const session = this.findSession(sessionId);
+    if (!session) {
+      throw new Error(`Unknown session ${sessionId}`);
+    }
+    const current =
+      session.current_block_id === null
+        ? null
+        : (session.blocks.find((block) => block.id === session.current_block_id) ?? null);
+    let currentBlock: PublicBlock | null = null;
+    let submissionCount: number | null = null;
+    let distribution: PollDistribution | null = null;
+    if (current) {
+      if (current.type !== 'poll') {
+        currentBlock = {
+          id: current.id,
+          type: current.type,
+          position: current.position,
+          state: current.state,
+          config: this.clone(current.config),
+        };
+      } else if (current.state === 'pending') {
+        currentBlock = {
+          id: current.id,
+          type: 'poll',
+          position: current.position,
+          state: 'pending',
+          config: { question: current.config.question },
+        };
+      } else {
+        const rawCounts = session.tallies[current.id] ?? {};
+        const counts: Record<string, number> = {};
+        for (const option of current.config.options) {
+          const value = rawCounts[option];
+          counts[option] = typeof value === 'number' ? value : 0;
+        }
+        const total = Object.values(counts).reduce((sum, value) => sum + value, 0);
+        currentBlock = {
+          id: current.id,
+          type: 'poll',
+          position: current.position,
+          state: current.state,
+          config: this.clone(current.config),
+        };
+        submissionCount = total;
+        if (current.state === 'revealed') {
+          distribution = { counts, total };
+        }
+      }
+    }
+    return {
+      session_id: session.id,
+      experience_title: session.experience_title,
+      join_code: session.join_code,
+      join_url: this.joinUrl(session.join_code),
+      status: session.status,
+      revision: session.revision,
+      current_block_id: session.current_block_id,
+      current_block: currentBlock,
+      submission_count: submissionCount,
+      distribution,
+      own_submission: null,
+    };
+  }
+
+  private nextJoinCode(): string {
+    let value = this.joinCodeCounter;
+    this.joinCodeCounter += 1;
+    const chars = Array.from({ length: 6 }, () => JOIN_CODE_ALPHABET[0]);
+    for (let index = chars.length - 1; index >= 0; index -= 1) {
+      chars[index] = JOIN_CODE_ALPHABET[value % JOIN_CODE_ALPHABET.length];
+      value = Math.floor(value / JOIN_CODE_ALPHABET.length);
+    }
+    return chars.join('');
+  }
+
+  private joinUrl(joinCode: string): string {
+    const origin =
+      typeof window !== 'undefined' && window.location?.origin
+        ? window.location.origin
+        : 'http://localhost:3000';
+    return `${origin.replace(/\/$/, '')}/s/${joinCode}`;
+  }
+
+  private findSession(sessionId: string): MockSession | undefined {
+    return this.sessions.find((session) => session.id === sessionId);
+  }
+
+  private findSessionByCode(code: string): MockSession | undefined {
+    const matches = this.sessions.filter((session) => session.join_code === code);
+    if (matches.length === 0) {
+      return undefined;
+    }
+    const active = matches.filter((session) => session.status !== 'ended');
+    if (active.length > 0) {
+      return active[0];
+    }
+    return [...matches].sort(
+      (a, b) =>
+        (b.ended_at ?? '').localeCompare(a.ended_at ?? '') ||
+        b.created_at.localeCompare(a.created_at) ||
+        b.id.localeCompare(a.id),
+    )[0];
+  }
+
+  private sessionSummary(session: MockSession): SessionSummary {
+    return {
+      id: session.id,
+      experience_id: session.experience_id,
+      experience_title: session.experience_title,
+      published_revision: session.published_revision,
+      status: session.status,
+      join_code: session.join_code,
+      join_url: this.joinUrl(session.join_code),
+      current_block_id: session.current_block_id,
+      revision: session.revision,
+      created_at: session.created_at,
+      started_at: session.started_at,
+      ended_at: session.ended_at,
+    };
+  }
+
+  private sanitizeDisplayName(
+    raw: string,
+  ): { ok: true; value: string } | { ok: false; message: string } {
+    const stripped = raw.replace(/\p{Cc}/gu, '').trim();
+    if (!stripped) {
+      return { ok: false, message: 'Display name must not be empty.' };
+    }
+    if (stripped.length > 30) {
+      return { ok: false, message: 'Display name must be at most 30 characters.' };
+    }
+    return { ok: true, value: stripped };
+  }
+
+  private applyMockAction(session: MockSession, action: SessionAction): MockActionResult {
+    const failAction = (code: string, message: string): MockActionResult => ({
+      ok: false,
+      status: 409,
+      code,
+      message,
+    });
+    const invalid = (message: string): MockActionResult => failAction('invalid_action', message);
+
+    const ordered = [...session.blocks].sort(
+      (a, b) => a.position - b.position || a.id.localeCompare(b.id),
+    );
+    if (session.status === 'ended') {
+      return failAction('session_ended', 'This session has ended.');
+    }
+    if (action === 'end') {
+      session.status = 'ended';
+      session.ended_at = session.ended_at ?? this.nextTimestamp();
+      session.revision += 1;
+      return { ok: true };
+    }
+    if (action === 'pause') {
+      if (session.status !== 'live') {
+        return invalid('Only a live session can be paused.');
+      }
+      session.status = 'paused';
+      session.revision += 1;
+      return { ok: true };
+    }
+    if (action === 'resume') {
+      if (session.status !== 'paused') {
+        return invalid('Only a paused session can be resumed.');
+      }
+      session.status = 'live';
+      session.revision += 1;
+      return { ok: true };
+    }
+    if (action === 'next' || action === 'previous') {
+      if (session.status === 'paused') {
+        return invalid('Resume the session before moving between blocks.');
+      }
+      if (session.status === 'lobby') {
+        if (action === 'previous') {
+          return invalid('There is no current block in the lobby.');
+        }
+        if (ordered.length === 0) {
+          return failAction('no_next_block', 'This session has no blocks.');
+        }
+        const target = ordered[0];
+        if (target.state === 'pending' && target.type !== 'poll') {
+          target.state = 'open';
+        }
+        session.status = 'live';
+        session.current_block_id = target.id;
+        session.started_at = session.started_at ?? this.nextTimestamp();
+        session.revision += 1;
+        return { ok: true };
+      }
+      const current = ordered.find((block) => block.id === session.current_block_id);
+      if (!current) {
+        return invalid('This session has no current block.');
+      }
+      const currentIndex = ordered.indexOf(current);
+      let targetIndex: number;
+      if (action === 'next') {
+        if (currentIndex >= ordered.length - 1) {
+          return failAction('no_next_block', 'There is no next block.');
+        }
+        targetIndex = currentIndex + 1;
+      } else {
+        if (currentIndex <= 0) {
+          return failAction('no_previous_block', 'There is no previous block.');
+        }
+        targetIndex = currentIndex - 1;
+      }
+      const target = ordered[targetIndex];
+      if (current.state === 'open') {
+        current.state = 'closed';
+      }
+      if (target.state === 'pending' && target.type !== 'poll') {
+        target.state = 'open';
+      }
+      session.current_block_id = target.id;
+      session.revision += 1;
+      return { ok: true };
+    }
+
+    if (session.status === 'lobby') {
+      return invalid(`Action '${action}' is not allowed in the lobby.`);
+    }
+    if (session.status === 'paused') {
+      return invalid('Resume the session before using block controls.');
+    }
+    const current = ordered.find((block) => block.id === session.current_block_id);
+    if (!current) {
+      return invalid('This session has no current block.');
+    }
+    const isPoll = current.type === 'poll';
+    if (action === 'open') {
+      if (!isPoll) {
+        return invalid('Only a poll can be opened.');
+      }
+      if (current.state === 'open') {
+        return failAction('already_open', 'This poll is already open.');
+      }
+      if (current.state === 'revealed') {
+        return failAction('cannot_reopen_revealed', 'A revealed poll cannot be reopened.');
+      }
+      current.state = 'open';
+      session.revision += 1;
+      return { ok: true };
+    }
+    if (action === 'close') {
+      if (!isPoll) {
+        return invalid('Only a poll can be closed.');
+      }
+      if (current.state === 'pending') {
+        return failAction('block_not_open', 'This poll is not open.');
+      }
+      if (current.state !== 'open') {
+        return invalid('Only an open poll can be closed.');
+      }
+      current.state = 'closed';
+      session.revision += 1;
+      return { ok: true };
+    }
+    if (action === 'reveal') {
+      if (!isPoll) {
+        return invalid('Only a poll can be revealed.');
+      }
+      if (current.state === 'pending') {
+        return failAction('block_not_open', 'This poll is not open.');
+      }
+      if (current.state === 'revealed') {
+        return failAction('already_revealed', 'This poll is already revealed.');
+      }
+      current.state = 'revealed';
+      session.revision += 1;
+      return { ok: true };
+    }
+    return invalid('Unknown session action.');
   }
 
   fetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
@@ -437,6 +930,233 @@ export class MockApi {
       return this.user
         ? ok(this.clone(this.user))
         : fail(401, 'unauthenticated', 'You need to log in.');
+    }
+
+    if (path === '/api/v1/sessions' || path.startsWith('/api/v1/sessions?')) {
+      if (!this.user) {
+        return fail(401, 'unauthenticated', 'You need to log in.');
+      }
+      if (method === 'GET') {
+        const query = new URLSearchParams(path.split('?')[1] ?? '');
+        const status = query.get('status');
+        if (status !== null && !SESSION_STATUSES.includes(status as SessionStatus)) {
+          return validationFail([
+            {
+              loc: ['query', 'status'],
+              msg: 'Invalid session status filter.',
+              type: 'literal_error',
+            },
+          ]);
+        }
+        let items = [...this.sessions];
+        if (status !== null) {
+          items = items.filter((session) => session.status === status);
+        }
+        items.sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id));
+        return ok({ sessions: items.map((session) => this.sessionSummary(session)) });
+      }
+      if (method === 'POST') {
+        const payload = asRecord(body);
+        const experienceId = typeof payload.experience_id === 'string' ? payload.experience_id : '';
+        if (!experienceId) {
+          return validationFail([
+            { loc: ['body', 'experience_id'], msg: 'Field required', type: 'missing' },
+          ]);
+        }
+        const experience = this.experiences.find((item) => item.id === experienceId);
+        if (!experience) {
+          return fail(404, 'not_found', 'Experience not found.');
+        }
+        const snapshot = experience.published_snapshot;
+        if (
+          !snapshot ||
+          !Array.isArray(snapshot.blocks) ||
+          snapshot.blocks.length === 0 ||
+          experience.published_revision < 1
+        ) {
+          return fail(409, 'not_published', 'Publish this experience before launching a session.');
+        }
+        let joinCode = '';
+        do {
+          joinCode = this.nextJoinCode();
+        } while (
+          this.sessions.some(
+            (session) => session.join_code === joinCode && session.status !== 'ended',
+          )
+        );
+        const snapshotTitle = typeof snapshot.title === 'string' ? snapshot.title.trim() : '';
+        const experienceTitle = (snapshotTitle || experience.title).slice(0, 120);
+        const ordered = [...snapshot.blocks].sort(
+          (a, b) => a.position - b.position || a.id.localeCompare(b.id),
+        );
+        const session = this.addSession({
+          experience_id: experience.id,
+          experience_title: experienceTitle,
+          published_revision: experience.published_revision,
+          join_code: joinCode,
+          status: 'lobby',
+          current_block_id: null,
+          blocks: ordered.map((block, position) => ({
+            ...this.clone(block),
+            position,
+            state: 'pending',
+          })),
+        });
+        return ok(this.hostState(session.id), 201);
+      }
+    }
+
+    const presentMatch = /^\/api\/v1\/sessions\/([^/]+)\/present$/.exec(path);
+    if (presentMatch && method === 'GET') {
+      if (!this.user) {
+        return fail(401, 'unauthenticated', 'You need to log in.');
+      }
+      const session = this.findSession(presentMatch[1]);
+      if (!session) {
+        return fail(404, 'not_found', 'Session not found.');
+      }
+      return ok({
+        session_id: session.id,
+        join_code: session.join_code,
+        join_url: this.joinUrl(session.join_code),
+      });
+    }
+
+    const controlMatch = /^\/api\/v1\/sessions\/([^/]+)\/control$/.exec(path);
+    if (controlMatch && method === 'POST') {
+      if (!this.user) {
+        return fail(401, 'unauthenticated', 'You need to log in.');
+      }
+      const session = this.findSession(controlMatch[1]);
+      if (!session) {
+        return fail(404, 'not_found', 'Session not found.');
+      }
+      const payload = asRecord(body);
+      const action = typeof payload.action === 'string' ? payload.action : '';
+      if (!SESSION_ACTIONS.includes(action as SessionAction)) {
+        return validationFail([
+          {
+            loc: ['body', 'action'],
+            msg: 'Input should be a valid session action.',
+            type: 'literal_error',
+          },
+        ]);
+      }
+      const outcome = this.applyMockAction(session, action as SessionAction);
+      if (!outcome.ok) {
+        return fail(outcome.status, outcome.code, outcome.message);
+      }
+      return ok(this.hostState(session.id));
+    }
+
+    const sessionMatch = /^\/api\/v1\/sessions\/([^/]+)$/.exec(path);
+    if (sessionMatch && method === 'GET') {
+      if (!this.user) {
+        return fail(401, 'unauthenticated', 'You need to log in.');
+      }
+      const session = this.findSession(sessionMatch[1]);
+      if (!session) {
+        return fail(404, 'not_found', 'Session not found.');
+      }
+      return ok(this.hostState(session.id));
+    }
+
+    if (method === 'POST' && path === '/api/v1/join') {
+      const payload = asRecord(body);
+      const rawCode = typeof payload.code === 'string' ? payload.code.trim() : '';
+      const rawName = payload.display_name;
+      const errors: ValidationIssue[] = [];
+      if (typeof payload.code !== 'string') {
+        errors.push({
+          loc: ['body', 'code'],
+          msg: 'Input should be a valid string',
+          type: 'string_type',
+        });
+      } else if (rawCode.length === 0) {
+        errors.push({
+          loc: ['body', 'code'],
+          msg: 'String should have at least 1 character',
+          type: 'string_too_short',
+        });
+      } else if (rawCode.length > 12) {
+        errors.push({
+          loc: ['body', 'code'],
+          msg: 'String should have at most 12 characters',
+          type: 'string_too_long',
+        });
+      }
+      if (typeof rawName !== 'string') {
+        errors.push({
+          loc: ['body', 'display_name'],
+          msg: 'Input should be a valid string',
+          type: 'string_type',
+        });
+      }
+      if (errors.length > 0) {
+        return validationFail(errors);
+      }
+      const session = this.findSessionByCode(rawCode.toUpperCase());
+      if (!session) {
+        return fail(404, 'not_found', 'No session found for that join code.');
+      }
+      if (session.status === 'ended') {
+        return fail(409, 'session_ended', 'This session has ended.');
+      }
+      let participantInfo: ParticipantInfo | null = null;
+      if (this.participant && this.participant.sessionId === session.id) {
+        const existing = session.participants.find(
+          (item) => item.id === this.participant?.participant.id,
+        );
+        if (existing) {
+          participantInfo = {
+            id: existing.id,
+            display_name: existing.display_name,
+            joined_at: existing.joined_at,
+          };
+        }
+      }
+      if (!participantInfo) {
+        const sanitized = this.sanitizeDisplayName(typeof rawName === 'string' ? rawName : '');
+        if (!sanitized.ok) {
+          return validationFail([
+            {
+              loc: ['body', 'display_name'],
+              msg: sanitized.message,
+              type: 'value_error',
+            },
+          ]);
+        }
+        const normalized = sanitized.value.toLowerCase();
+        if (session.participants.some((item) => item.display_name.toLowerCase() === normalized)) {
+          return fail(409, 'name_taken', 'That display name is already taken in this session.');
+        }
+        const created = this.addParticipant(session.id, { display_name: sanitized.value });
+        participantInfo = {
+          id: created.id,
+          display_name: created.display_name,
+          joined_at: created.joined_at,
+        };
+      }
+      session.revision += 1;
+      this.participant = { participant: participantInfo, sessionId: session.id };
+      return ok({
+        participant: this.clone(participantInfo),
+        state: this.publicState(session.id),
+      });
+    }
+
+    if (method === 'GET' && path === '/api/v1/participant/me') {
+      if (!this.participant) {
+        return fail(401, 'unauthenticated', 'Join a session first.');
+      }
+      const session = this.findSession(this.participant.sessionId);
+      if (!session) {
+        return fail(401, 'unauthenticated', 'Join a session first.');
+      }
+      return ok({
+        participant: this.clone(this.participant.participant),
+        state: this.publicState(session.id),
+      });
     }
 
     if (path === '/api/v1/experiences') {
