@@ -327,7 +327,7 @@ describe('participant session screen', () => {
     expect(screen.queryByTestId('submission-count')).not.toBeInTheDocument();
     expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
 
-    // No navigation or voting controls exist in M3.
+    // A pending poll shows no navigation or voting controls.
     expect(screen.queryAllByRole('button')).toHaveLength(0);
     expect(screen.queryAllByRole('link')).toHaveLength(0);
     expect(screen.queryAllByRole('radio')).toHaveLength(0);

@@ -172,7 +172,8 @@ export function Landing() {
             </div>
 
             <p className="mt-4 text-xs leading-relaxed text-ink-muted">
-              Preview only. Live sessions follow the host automatically; poll voting arrives next.
+              Preview only. Start a live session to run this experience with real phones, one vote
+              per person, and results revealed by the host.
             </p>
           </div>
         </section>
@@ -262,7 +263,7 @@ export function Landing() {
       <footer className="border-t border-line bg-surface">
         <div className="mx-auto flex w-full max-w-shell flex-col gap-2 px-5 py-6 text-sm text-ink-muted sm:flex-row sm:items-center sm:justify-between sm:px-8">
           <p>Working title placeholder · product name still open.</p>
-          <p>M3 live sessions · Vite + React + TypeScript + Tailwind</p>
+          <p>Live voting &amp; results · Vite + React + TypeScript + Tailwind</p>
         </div>
       </footer>
     </div>
