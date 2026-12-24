@@ -2,8 +2,8 @@
 
 ``alembic/env.py`` uses :data:`metadata` as ``target_metadata``. M1 owns
 ``users``, ``user_sessions`` and ``experiences``; M2 adds ``experience_blocks``;
-M3 adds ``sessions``, ``session_blocks`` and ``participants``. Later milestones
-add their own tables and migrations.
+M3 adds ``sessions``, ``session_blocks`` and ``participants``; M4 adds
+``responses``. Later milestones add their own tables and migrations.
 """
 
 from __future__ import annotations
@@ -13,6 +13,7 @@ from sqlalchemy import (
     CheckConstraint,
     Column,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     MetaData,
@@ -179,3 +180,42 @@ participants = Table(
     ),
 )
 Index("ix_participants_session_id", participants.c.session_id)
+
+responses = Table(
+    "responses",
+    metadata,
+    Column("id", String(36), primary_key=True),
+    Column("session_id", String(36), nullable=False),
+    Column("block_id", String(36), nullable=False),
+    Column(
+        "participant_id",
+        String(36),
+        ForeignKey("participants.id", ondelete="CASCADE"),
+        nullable=False,
+    ),
+    Column("answer", JSON(none_as_null=True), nullable=False),
+    Column("idempotency_key", String(128), nullable=False),
+    Column("request_hash", String(64), nullable=False),
+    Column("created_at", String(32), nullable=False),
+    ForeignKeyConstraint(
+        ["session_id", "block_id"],
+        ["session_blocks.session_id", "session_blocks.block_id"],
+        ondelete="CASCADE",
+        name="fk_responses_session_block",
+    ),
+    UniqueConstraint(
+        "participant_id",
+        "block_id",
+        name="uq_responses_participant_block",
+    ),
+    UniqueConstraint(
+        "participant_id",
+        "idempotency_key",
+        name="uq_responses_participant_idempotency",
+    ),
+)
+Index(
+    "ix_responses_session_block",
+    responses.c.session_id,
+    responses.c.block_id,
+)

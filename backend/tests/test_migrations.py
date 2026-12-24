@@ -1,4 +1,4 @@
-"""M0–M3: Alembic upgrade/downgrade smoke test against a temporary SQLite file."""
+"""M0–M4: Alembic upgrade/downgrade smoke test against a temporary SQLite file."""
 
 from __future__ import annotations
 
@@ -12,10 +12,12 @@ from alembic.config import Config
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 M1_REVISION = "0002_m1_auth_experiences"
 M2_REVISION = "0003_m2_editor_publish"
-EXPECTED_HEAD = "0004_m3_sessions"
+M3_REVISION = "0004_m3_sessions"
+EXPECTED_HEAD = "0005_m4_responses"
 M1_TABLES = {"users", "user_sessions", "experiences"}
 M2_TABLES = {"experience_blocks"}
 M3_TABLES = {"sessions", "session_blocks", "participants"}
+M4_TABLES = {"responses"}
 
 
 def _tables(conn: sqlite3.Connection) -> set[str]:
@@ -43,7 +45,9 @@ def test_alembic_upgrade_head_and_downgrade_base(
         assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
             (EXPECTED_HEAD,)
         ]
-        assert _tables(conn) >= M1_TABLES | M2_TABLES | M3_TABLES | {"alembic_version"}
+        assert _tables(conn) >= M1_TABLES | M2_TABLES | M3_TABLES | M4_TABLES | {
+            "alembic_version"
+        }
         indexes = _indexes(conn)
         assert "ix_user_sessions_user_id" in indexes
         assert "ix_experiences_owner_active" in indexes
@@ -52,6 +56,7 @@ def test_alembic_upgrade_head_and_downgrade_base(
         assert "ix_sessions_experience_status" in indexes
         assert "uq_sessions_join_code_active" in indexes
         assert "ix_participants_session_id" in indexes
+        assert "ix_responses_session_block" in indexes
         partial_sql = conn.execute(
             "SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?",
             ("ix_experiences_owner_active",),
@@ -98,6 +103,54 @@ def test_alembic_upgrade_head_and_downgrade_base(
             ("participants",),
         ).fetchone()[0]
         assert "uq_participants_session_display_name" in participants_sql
+
+        # M4 constraints: one response per participant/block, participant-scoped
+        # idempotency keys, and a composite FK to the session's copied blocks.
+        responses_sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+            ("responses",),
+        ).fetchone()[0]
+        assert "uq_responses_participant_block" in responses_sql
+        assert "uq_responses_participant_idempotency" in responses_sql
+        assert "fk_responses_session_block" in responses_sql
+        assert "FOREIGN KEY(participant_id) REFERENCES participants (id) ON DELETE CASCADE" in (
+            responses_sql
+        )
+        response_unique_columns = [
+            [info[2] for info in conn.execute(f"PRAGMA index_info('{name}')").fetchall()]
+            for name in (
+                row[1]
+                for row in conn.execute("PRAGMA index_list('responses')").fetchall()
+                if row[2] == 1
+            )
+        ]
+        assert ["participant_id", "block_id"] in response_unique_columns
+        assert ["participant_id", "idempotency_key"] in response_unique_columns
+        responses_fk = conn.execute("PRAGMA foreign_key_list('responses')").fetchall()
+        assert any(
+            row[2] == "session_blocks"
+            and row[3] == "session_id"
+            and row[4] == "session_id"
+            and row[6] == "CASCADE"
+            for row in responses_fk
+        ), responses_fk
+        assert any(
+            row[2] == "session_blocks"
+            and row[3] == "block_id"
+            and row[4] == "block_id"
+            for row in responses_fk
+        ), responses_fk
+
+    # Downgrading M4 drops only the responses table.
+    command.downgrade(config, M3_REVISION)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
+            (M3_REVISION,)
+        ]
+        tables = _tables(conn)
+        assert tables.isdisjoint(M4_TABLES)
+        assert tables >= M1_TABLES | M2_TABLES | M3_TABLES
+        assert "ix_responses_session_block" not in _indexes(conn)
 
     # Downgrading M3 drops only the M3 tables.
     command.downgrade(config, M2_REVISION)
@@ -204,20 +257,22 @@ def test_upgrade_from_m1_preserves_existing_data(
         assert len(before["user_sessions"]) == 1
         assert len(before["experiences"]) == 2
 
-    # Upgrade to head (M3) and assert every M1 row is byte-for-byte intact.
+    # Upgrade to head (M4) and assert every M1 row is byte-for-byte intact.
     command.upgrade(config, EXPECTED_HEAD)
     with sqlite3.connect(db_path) as conn:
         assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
             (EXPECTED_HEAD,)
         ]
-        assert _tables(conn) >= M1_TABLES | M2_TABLES | M3_TABLES | {"alembic_version"}
+        assert _tables(conn) >= M1_TABLES | M2_TABLES | M3_TABLES | M4_TABLES | {
+            "alembic_version"
+        }
         after = {
             table: conn.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()
             for table in sorted(M1_TABLES)
         }
         assert after == before
         assert conn.execute("SELECT COUNT(*) FROM experience_blocks").fetchone() == (0,)
-        for table in sorted(M3_TABLES):
+        for table in sorted(M3_TABLES | M4_TABLES):
             assert conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone() == (0,)
         assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
         assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
