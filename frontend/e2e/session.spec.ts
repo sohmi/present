@@ -1,0 +1,312 @@
+import { expect, test, type Page } from '@playwright/test';
+
+const DRAFT_CARDS = 'ul[aria-label="Draft blocks"] > li';
+
+test('launches a session, joins two phones over WebSocket, and drives Present through every state', async ({
+  page,
+  browser,
+}) => {
+  const pageErrors: string[] = [];
+  const consoleErrors: string[] = [];
+  const watch = (target: Page) => {
+    target.on('pageerror', (error) => pageErrors.push(error.message));
+    target.on('console', (message) => {
+      if (message.type() === 'error') {
+        consoleErrors.push(message.text());
+      }
+    });
+  };
+  watch(page);
+
+  const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const email = `playwright-session-${suffix}@example.com`;
+  const experienceTitle = `Live session ${suffix}`;
+  const joinCodePattern = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/;
+
+  // Host signs up and builds an experience: Welcome, Poll, Content.
+  await page.goto('/signup');
+  await page.getByLabel('Display name', { exact: true }).fill('Playwright Host');
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('Password', { exact: true }).fill('correct horse battery');
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  await expect(page.getByRole('heading', { level: 1, name: 'Your experiences' })).toBeVisible();
+
+  await page.getByLabel('Experience title').fill(experienceTitle);
+  await page.getByRole('button', { name: 'Create experience' }).click();
+  const experienceCard = page.locator('article').filter({
+    has: page.getByRole('heading', { level: 3, name: experienceTitle }),
+  });
+  await expect(experienceCard).toBeVisible();
+  await experienceCard.getByRole('link', { name: 'Edit' }).click();
+  await expect(page).toHaveURL(/\/experiences\/[^/]+\/editor$/);
+  await expect(page.getByRole('heading', { level: 1, name: experienceTitle })).toBeVisible();
+
+  for (const [index, label] of ['Welcome', 'Poll', 'Content'].entries()) {
+    await page.getByRole('button', { name: new RegExp(`^Add ${label}`) }).click();
+    await expect(page.locator(DRAFT_CARDS)).toHaveCount(index + 1);
+  }
+  await expect(page.getByText('Draft v4')).toBeVisible();
+
+  const publishResponsePromise = page.waitForResponse(
+    (response) => response.url().endsWith('/publish') && response.request().method() === 'POST',
+  );
+  await page.getByRole('button', { name: 'Publish' }).click();
+  const publishResponse = await publishResponsePromise;
+  expect(publishResponse.status()).toBe(200);
+  const published = (await publishResponse.json()) as {
+    published_revision: number;
+    published_snapshot: { blocks: { type: string }[] } | null;
+  };
+  expect(published.published_revision).toBe(1);
+  expect(published.published_snapshot?.blocks.map((block) => block.type)).toEqual([
+    'welcome',
+    'poll',
+    'content',
+  ]);
+  await expect(page.getByText('Published revision 1.', { exact: true })).toBeVisible();
+
+  // Launch a session from the published card on the dashboard.
+  await page.getByRole('link', { name: 'Back to dashboard' }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  const publishedCard = page.locator('article').filter({
+    has: page.getByRole('heading', { level: 3, name: experienceTitle }),
+  });
+  await expect(publishedCard).toBeVisible();
+  await publishedCard.getByRole('button', { name: 'Start session' }).click();
+  await expect(page).toHaveURL(/\/sessions\/[^/]+\/control$/);
+  const sessionId = decodeURIComponent(
+    page.url().match(/\/sessions\/([^/]+)\/control$/)?.[1] ?? '',
+  );
+  expect(sessionId).not.toBe('');
+
+  const baseUrl = new URL(page.url()).origin;
+  await expect(page.getByRole('heading', { level: 1, name: experienceTitle })).toBeVisible();
+  await expect(page.getByTestId('socket-status')).toHaveText('Live connection active');
+  const joinCode = ((await page.getByTestId('control-join-code').textContent()) ?? '').trim();
+  expect(joinCode).toMatch(joinCodePattern);
+  const joinUrl = `${baseUrl}/s/${joinCode}`;
+  await expect(page.getByText(joinUrl, { exact: true })).toBeVisible();
+  await expect(page.getByTestId('session-status')).toHaveText('Lobby');
+  await expect(page.getByTestId('connected-count')).toHaveText('0');
+  await expect(page.getByText('No one has joined yet')).toBeVisible();
+
+  // Open the Present screen in a second host tab; it follows live updates.
+  const presentPage = await page.context().newPage();
+  watch(presentPage);
+  await presentPage.goto(`/sessions/${sessionId}/present`);
+  await expect(presentPage.getByTestId('present-join-code')).toHaveText(joinCode);
+  await expect(presentPage.getByRole('img', { name: `QR code for ${joinUrl}` })).toBeVisible();
+  await expect(presentPage.getByText(joinUrl, { exact: true })).toBeVisible();
+  await expect(presentPage.getByRole('heading', { level: 1, name: experienceTitle })).toBeVisible();
+  await expect(presentPage.getByText(/Waiting for the host to begin/)).toBeVisible();
+  await expect(presentPage.getByTestId('session-status')).toHaveText('Lobby');
+
+  // Two independent phone browser contexts join: one via the link, one via /join.
+  const phoneAContext = await browser.newContext({
+    baseURL: baseUrl,
+    viewport: { width: 390, height: 844 },
+  });
+  const phoneBContext = await browser.newContext({
+    baseURL: baseUrl,
+    viewport: { width: 390, height: 844 },
+  });
+  const phoneA = await phoneAContext.newPage();
+  const phoneB = await phoneBContext.newPage();
+  watch(phoneA);
+  watch(phoneB);
+
+  await phoneA.goto(`/s/${joinCode}`);
+  await expect(phoneA.getByRole('heading', { level: 1, name: 'Join a session' })).toBeVisible();
+  await expect(phoneA.getByLabel('Join code', { exact: true })).toHaveValue(joinCode);
+  await phoneA.getByLabel('Display name', { exact: true }).fill('Asha');
+  await phoneA.getByRole('button', { name: 'Join session' }).click();
+  await expect(phoneA).toHaveURL(/\/participant$/);
+  await expect(phoneA.getByTestId('participant-lobby')).toBeVisible();
+  await expect(phoneA.getByText('Waiting for the host to start')).toBeVisible();
+
+  await phoneB.goto('/join');
+  await expect(phoneB.getByRole('heading', { level: 1, name: 'Join a session' })).toBeVisible();
+  const codeInput = phoneB.getByLabel('Join code', { exact: true });
+  await codeInput.fill(joinCode.toLowerCase());
+  await expect(codeInput).toHaveValue(joinCode);
+  await phoneB.getByLabel('Display name', { exact: true }).fill('Ben');
+  await phoneB.getByRole('button', { name: 'Join session' }).click();
+  await expect(phoneB).toHaveURL(/\/participant$/);
+  await expect(phoneB.getByTestId('participant-lobby')).toBeVisible();
+  await expect(phoneB.getByText('Waiting for the host to start')).toBeVisible();
+
+  // Phones have no navigation, voting controls or text inputs in M3.
+  for (const phone of [phoneA, phoneB]) {
+    await expect(phone.getByRole('button')).toHaveCount(0);
+    await expect(phone.getByRole('link')).toHaveCount(0);
+    await expect(phone.getByRole('radio')).toHaveCount(0);
+    await expect(phone.getByRole('textbox')).toHaveCount(0);
+  }
+
+  // Host sees both joined and connected participants without reloading.
+  await expect(page.getByTestId('participant-count')).toHaveText('2');
+  await expect(page.getByTestId('connected-count')).toHaveText('2');
+  const roster = page.getByRole('list', { name: 'Participant roster' });
+  for (const name of ['Asha', 'Ben']) {
+    const row = roster.getByRole('listitem').filter({ hasText: name });
+    await expect(row).toBeVisible();
+    await expect(row.getByText('Connected')).toBeVisible();
+  }
+
+  // Re-opening the join link on a joined phone restores the participant session.
+  await phoneA.goto(`/s/${joinCode}`);
+  await expect(phoneA).toHaveURL(/\/participant$/);
+  await expect(phoneA.getByTestId('participant-lobby')).toBeVisible();
+  await expect(phoneA.getByText('Waiting for the host to start')).toBeVisible();
+  await expect(page.getByTestId('connected-count')).toHaveText('2');
+  await expect(roster.getByText('Presence pending')).toHaveCount(0);
+
+  // Start session -> welcome block opens on Present and both phones.
+  await page.getByRole('button', { name: 'Start session' }).click();
+  await expect(page.getByTestId('session-status')).toHaveText('Live');
+  await expect(page.getByText('1 of 3')).toBeVisible();
+  for (const view of [presentPage, phoneA, phoneB]) {
+    await expect(view.getByTestId('session-status')).toHaveText('Live');
+    await expect(view.getByRole('heading', { level: 2, name: 'Welcome' })).toBeVisible();
+    await expect(view.getByText('Waiting for the host to start')).toHaveCount(0);
+  }
+
+  // Advance to the poll: pending question only, no options, waiting message.
+  await page.getByRole('button', { name: 'Next block' }).click();
+  await expect(page.getByText('2 of 3')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Open poll' })).toBeVisible();
+  await expect(page.getByTestId('live-tally-count')).toHaveText('0 votes in');
+  for (const view of [presentPage, phoneA, phoneB]) {
+    await expect(view.getByRole('heading', { level: 2, name: 'New poll' })).toBeVisible();
+    await expect(view.locator('[data-block-state="pending"]')).toBeVisible();
+    await expect(view.getByTestId('poll-waiting')).toContainText('Waiting for the poll to open');
+    await expect(view.getByRole('list', { name: 'Poll options' })).toHaveCount(0);
+    await expect(view.getByText('Option 1')).toHaveCount(0);
+    await expect(view.getByText('Option 2')).toHaveCount(0);
+    await expect(view.getByTestId('submission-count')).toHaveCount(0);
+    await expect(view.getByTestId('poll-results')).toHaveCount(0);
+    await expect(view.getByRole('button')).toHaveCount(0);
+    await expect(view.getByRole('radio')).toHaveCount(0);
+  }
+
+  // Open the poll: options appear read-only, still no voting controls in M3.
+  await page.getByRole('button', { name: 'Open poll' }).click();
+  await expect(page.getByRole('button', { name: 'Close poll' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reveal results' })).toBeVisible();
+  for (const view of [presentPage, phoneA, phoneB]) {
+    await expect(view.getByText('Voting is open')).toBeVisible();
+    const options = view.getByRole('list', { name: 'Poll options' });
+    await expect(options.getByText('Option 1')).toBeVisible();
+    await expect(options.getByText('Option 2')).toBeVisible();
+    await expect(view.getByTestId('submission-count')).toHaveText('0 votes in');
+    await expect(view.getByTestId('poll-waiting')).toHaveCount(0);
+    await expect(view.getByTestId('poll-results')).toHaveCount(0);
+    await expect(view.getByRole('button')).toHaveCount(0);
+    await expect(view.getByRole('radio')).toHaveCount(0);
+  }
+
+  // Close, then reveal: read-only distribution bars appear on every public screen.
+  await page.getByRole('button', { name: 'Close poll' }).click();
+  await expect(page.getByRole('button', { name: 'Reopen poll' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Reveal results' })).toBeVisible();
+  for (const view of [presentPage, phoneA, phoneB]) {
+    await expect(view.getByText('Voting is closed')).toBeVisible();
+    await expect(view.getByTestId('poll-results')).toHaveCount(0);
+  }
+
+  await page.getByRole('button', { name: 'Reveal results' }).click();
+  await expect(page.getByRole('button', { name: 'Reopen poll' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Reveal results' })).toHaveCount(0);
+  await expect(
+    page.getByText(/Results are revealed on participant and Present screens/),
+  ).toBeVisible();
+  for (const view of [presentPage, phoneA, phoneB]) {
+    await expect(view.getByText('Results are in')).toBeVisible();
+    const results = view.getByTestId('poll-results');
+    await expect(results.getByRole('list', { name: 'Revealed results' })).toBeVisible();
+    for (const option of ['Option 1', 'Option 2']) {
+      const row = results.getByRole('listitem').filter({ hasText: option });
+      await expect(row).toContainText('0 (0%)');
+    }
+    await expect(view.getByTestId('submission-count')).toHaveText('0 votes in');
+    await expect(view.getByRole('button')).toHaveCount(0);
+  }
+
+  // Advance to the content block: revealed results disappear everywhere.
+  await page.getByRole('button', { name: 'Next block' }).click();
+  await expect(page.getByText('3 of 3')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Next block' })).toBeDisabled();
+  for (const view of [presentPage, phoneA, phoneB]) {
+    await expect(view.getByRole('heading', { level: 2, name: 'Content' })).toBeVisible();
+    await expect(view.getByTestId('poll-results')).toHaveCount(0);
+    await expect(view.getByText('Results are in')).toHaveCount(0);
+    await expect(view.getByText('New poll')).toHaveCount(0);
+    await expect(view.getByRole('list', { name: 'Poll options' })).toHaveCount(0);
+  }
+
+  // Pause and resume propagate to Present and phones.
+  await page.getByRole('button', { name: 'Pause session' }).click();
+  await expect(page.getByTestId('session-status')).toHaveText('Paused');
+  await expect(page.getByRole('button', { name: 'Resume session' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Next block' })).toHaveCount(0);
+  for (const view of [presentPage, phoneA, phoneB]) {
+    await expect(view.getByTestId('session-status')).toHaveText('Paused');
+    await expect(view.getByText('Session paused')).toBeVisible();
+    await expect(view.getByRole('heading', { level: 2, name: 'Content' })).toBeVisible();
+  }
+
+  await page.getByRole('button', { name: 'Resume session' }).click();
+  await expect(page.getByTestId('session-status')).toHaveText('Live');
+  for (const view of [presentPage, phoneA, phoneB]) {
+    await expect(view.getByTestId('session-status')).toHaveText('Live');
+    await expect(view.getByText('Session paused')).toHaveCount(0);
+    await expect(view.getByRole('heading', { level: 2, name: 'Content' })).toBeVisible();
+  }
+
+  // End requires confirmation; Keep running cancels and Confirm end ends it.
+  await page.getByRole('button', { name: 'End session' }).click();
+  await expect(page.getByText('End this session for everyone?')).toBeVisible();
+  await page.getByRole('button', { name: 'Keep running' }).click();
+  await expect(page.getByRole('button', { name: 'Confirm end' })).toHaveCount(0);
+  await expect(page.getByTestId('session-status')).toHaveText('Live');
+
+  await page.getByRole('button', { name: 'End session' }).click();
+  await page.getByRole('button', { name: 'Confirm end' }).click();
+  await expect(page.getByTestId('session-status')).toHaveText('Ended');
+  await expect(page.getByText(/The control room is read-only/)).toBeVisible();
+  await expect(page.getByRole('button', { name: 'End session' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Next block' })).toHaveCount(0);
+  for (const view of [presentPage, phoneA, phoneB]) {
+    await expect(view.getByTestId('session-status')).toHaveText('Ended');
+    await expect(view.getByText('This session has ended.')).toBeVisible();
+    await expect(view.getByText('Session paused')).toHaveCount(0);
+  }
+  await expect(phoneA.getByText('Thanks for taking part, Asha.')).toBeVisible();
+  await expect(phoneB.getByText('Thanks for taking part, Ben.')).toBeVisible();
+
+  // The ended session is listed on the dashboard for later viewing.
+  await page.getByRole('link', { name: 'Back to dashboard' }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  const recentSessions = page.getByRole('list', { name: 'Recent sessions' });
+  const endedRow = recentSessions.getByRole('listitem').filter({ hasText: experienceTitle });
+  await expect(endedRow).toBeVisible();
+  await expect(endedRow.getByTestId('session-status')).toHaveText('Ended');
+  await expect(endedRow.getByText(joinCode, { exact: true })).toBeVisible();
+  await expect(endedRow.getByRole('link', { name: 'View session' })).toBeVisible();
+  await expect(endedRow.getByRole('link', { name: 'Present' })).toBeVisible();
+
+  await phoneAContext.close();
+  await phoneBContext.close();
+  await presentPage.close();
+
+  expect(pageErrors).toEqual([]);
+  // Signed-out probes to /auth/me and /participant/me return 401, which the
+  // browser logs as a failed resource; no other console errors are allowed.
+  expect(
+    consoleErrors.filter(
+      (message) =>
+        !message.includes('Failed to load resource: the server responded with a status of 401'),
+    ),
+  ).toEqual([]);
+});
