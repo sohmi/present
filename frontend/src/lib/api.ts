@@ -43,6 +43,126 @@ export interface ExperienceUpdateInput {
   description?: string;
 }
 
+export type SessionStatus = 'lobby' | 'live' | 'paused' | 'ended';
+
+export type BlockState = 'pending' | 'open' | 'closed' | 'revealed';
+
+export type SessionAction =
+  'next' | 'previous' | 'open' | 'close' | 'reveal' | 'pause' | 'resume' | 'end';
+
+export interface HostParticipant {
+  id: string;
+  display_name: string;
+  joined_at: string;
+  connected: boolean;
+}
+
+export type HostBlock = Block & { state: BlockState };
+
+export interface PollTally {
+  counts: Record<string, number>;
+  total: number;
+}
+
+export interface PollStat {
+  submission_count: number;
+  tally: PollTally;
+}
+
+export interface HostSessionState {
+  session_id: string;
+  experience_id: string;
+  experience_title: string;
+  published_revision: number;
+  join_code: string;
+  join_url: string;
+  status: SessionStatus;
+  revision: number;
+  current_block_id: string | null;
+  blocks: HostBlock[];
+  participant_count: number;
+  connected_count: number;
+  participants: HostParticipant[];
+  poll_stats: Record<string, PollStat>;
+}
+
+/** Public poll config for a pending poll only carries the question. */
+export interface PublicBlockConfig {
+  title?: string;
+  body?: string;
+  image_url?: string | null;
+  question?: string;
+  options?: string[];
+}
+
+export interface PublicBlock {
+  id: string;
+  type: BlockType;
+  position: number;
+  state: BlockState;
+  config: PublicBlockConfig;
+}
+
+export interface PollDistribution {
+  counts: Record<string, number>;
+  total: number;
+}
+
+export interface PublicSessionState {
+  session_id: string;
+  experience_title: string;
+  join_code: string;
+  join_url: string;
+  status: SessionStatus;
+  revision: number;
+  current_block_id: string | null;
+  current_block: PublicBlock | null;
+  submission_count: number | null;
+  distribution: PollDistribution | null;
+  own_submission: unknown;
+}
+
+export interface SessionSummary {
+  id: string;
+  experience_id: string;
+  experience_title: string;
+  published_revision: number;
+  status: SessionStatus;
+  join_code: string;
+  join_url: string;
+  current_block_id: string | null;
+  revision: number;
+  created_at: string;
+  started_at: string | null;
+  ended_at: string | null;
+}
+
+export interface SessionListResponse {
+  sessions: SessionSummary[];
+}
+
+export interface PresentInfo {
+  session_id: string;
+  join_code: string;
+  join_url: string;
+}
+
+export interface ParticipantInfo {
+  id: string;
+  display_name: string;
+  joined_at: string;
+}
+
+export interface ParticipantSessionResponse {
+  participant: ParticipantInfo;
+  state: PublicSessionState;
+}
+
+export interface JoinInput {
+  code: string;
+  displayName: string;
+}
+
 export class ApiError extends Error {
   status: number;
   code: string;
@@ -255,4 +375,28 @@ export const api = {
       method: 'POST',
       headers: { 'If-Match': String(draftVersion) },
     }),
+  createSession: (experienceId: string) =>
+    apiRequest<HostSessionState>('/api/v1/sessions', {
+      method: 'POST',
+      body: { experience_id: experienceId },
+    }),
+  listSessions: (status?: SessionStatus) =>
+    apiRequest<SessionListResponse>(
+      status ? `/api/v1/sessions?status=${encodeURIComponent(status)}` : '/api/v1/sessions',
+    ),
+  getSession: (sessionId: string) =>
+    apiRequest<HostSessionState>(`/api/v1/sessions/${encodeURIComponent(sessionId)}`),
+  getPresent: (sessionId: string) =>
+    apiRequest<PresentInfo>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/present`),
+  controlSession: (sessionId: string, action: SessionAction) =>
+    apiRequest<HostSessionState>(`/api/v1/sessions/${encodeURIComponent(sessionId)}/control`, {
+      method: 'POST',
+      body: { action },
+    }),
+  join: ({ code, displayName }: JoinInput) =>
+    apiRequest<ParticipantSessionResponse>('/api/v1/join', {
+      method: 'POST',
+      body: { code, display_name: displayName },
+    }),
+  participantMe: () => apiRequest<ParticipantSessionResponse>('/api/v1/participant/me'),
 };
