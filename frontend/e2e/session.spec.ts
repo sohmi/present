@@ -310,3 +310,100 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
     ),
   ).toEqual([]);
 });
+
+test('host can find an older active session in Recent sessions and end it', async ({ page }) => {
+  const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const email = `playwright-old-session-${suffix}@example.com`;
+  const experienceTitle = `Old session ${suffix}`;
+
+  // Sign up, build a minimal published experience (one Welcome block).
+  await page.goto('/signup');
+  await page.getByLabel('Display name', { exact: true }).fill('Playwright Host');
+  await page.getByLabel('Email', { exact: true }).fill(email);
+  await page.getByLabel('Password', { exact: true }).fill('correct horse battery');
+  await page.getByRole('button', { name: 'Create account' }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+
+  await page.getByLabel('Experience title').fill(experienceTitle);
+  await page.getByRole('button', { name: 'Create experience' }).click();
+  const experienceCard = page.locator('article').filter({
+    has: page.getByRole('heading', { level: 3, name: experienceTitle }),
+  });
+  await expect(experienceCard).toBeVisible();
+  await experienceCard.getByRole('link', { name: 'Edit' }).click();
+  await expect(page).toHaveURL(/\/experiences\/[^/]+\/editor$/);
+  await page.getByRole('button', { name: /^Add Welcome/ }).click();
+  await expect(page.locator(DRAFT_CARDS)).toHaveCount(1);
+  const publishResponsePromise = page.waitForResponse(
+    (response) => response.url().endsWith('/publish') && response.request().method() === 'POST',
+  );
+  await page.getByRole('button', { name: 'Publish' }).click();
+  expect((await publishResponsePromise).status()).toBe(200);
+  await page.getByRole('link', { name: 'Back to dashboard' }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+
+  const publishedCard = page.locator('article').filter({
+    has: page.getByRole('heading', { level: 3, name: experienceTitle }),
+  });
+
+  // First session stays active in the lobby while two newer sessions are launched and ended.
+  await publishedCard.getByRole('button', { name: 'Start session' }).click();
+  await expect(page).toHaveURL(/\/sessions\/[^/]+\/control$/);
+  const oldSessionId = decodeURIComponent(
+    page.url().match(/\/sessions\/([^/]+)\/control$/)?.[1] ?? '',
+  );
+  expect(oldSessionId).not.toBe('');
+  await expect(page.getByTestId('session-status')).toHaveText('Lobby');
+  const oldJoinCode = ((await page.getByTestId('control-join-code').textContent()) ?? '').trim();
+  expect(oldJoinCode).toMatch(/^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/);
+
+  for (let index = 0; index < 2; index += 1) {
+    await page.getByRole('link', { name: 'Back to dashboard' }).click();
+    await expect(page).toHaveURL(/\/dashboard$/);
+    await publishedCard.getByRole('button', { name: 'Start session' }).click();
+    await expect(page).toHaveURL(/\/sessions\/[^/]+\/control$/);
+    await expect(page.getByTestId('session-status')).toHaveText('Lobby');
+    await page.getByRole('button', { name: 'Start session' }).click();
+    await expect(page.getByTestId('session-status')).toHaveText('Live');
+    await page.getByRole('button', { name: 'End session' }).click();
+    await page.getByRole('button', { name: 'Confirm end' }).click();
+    await expect(page.getByTestId('session-status')).toHaveText('Ended');
+  }
+  await page.getByRole('link', { name: 'Back to dashboard' }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+
+  // Recent sessions lists all three newest first: old active session is still findable at the end.
+  const recentSessions = page.getByRole('list', { name: 'Recent sessions' });
+  const sessionRows = recentSessions.getByRole('listitem');
+  await expect(sessionRows).toHaveCount(3);
+  await expect(sessionRows.nth(0).getByTestId('session-status')).toHaveText('Ended');
+  await expect(sessionRows.nth(1).getByTestId('session-status')).toHaveText('Ended');
+  const oldRow = sessionRows.filter({ hasText: oldJoinCode });
+  await expect(oldRow).toBeVisible();
+  await expect(oldRow.getByTestId('session-status')).toHaveText('Lobby');
+  await expect(oldRow.getByRole('link', { name: 'Open control room' })).toHaveAttribute(
+    'href',
+    `/sessions/${encodeURIComponent(oldSessionId)}/control`,
+  );
+  await expect(oldRow.getByRole('link', { name: 'Present' })).toBeVisible();
+
+  // Open the old session from the dashboard and end it after confirmation.
+  await oldRow.getByRole('link', { name: 'Open control room' }).click();
+  await expect(page).toHaveURL(new RegExp(`/sessions/${oldSessionId}/control$`));
+  await expect(page.getByRole('heading', { level: 1, name: experienceTitle })).toBeVisible();
+  await expect(page.getByTestId('session-status')).toHaveText('Lobby');
+  await page.getByRole('button', { name: 'End session' }).click();
+  await page.getByRole('button', { name: 'Confirm end' }).click();
+  await expect(page.getByTestId('session-status')).toHaveText('Ended');
+  await expect(page.getByText(/The control room is read-only/)).toBeVisible();
+
+  // Back on the dashboard the old session is now ended and still listed.
+  await page.getByRole('link', { name: 'Back to dashboard' }).click();
+  await expect(page).toHaveURL(/\/dashboard$/);
+  const endedOldRow = page
+    .getByRole('list', { name: 'Recent sessions' })
+    .getByRole('listitem')
+    .filter({ hasText: oldJoinCode });
+  await expect(endedOldRow.getByTestId('session-status')).toHaveText('Ended');
+  await expect(endedOldRow.getByRole('link', { name: 'View session' })).toBeVisible();
+});
