@@ -314,6 +314,52 @@ async def test_concurrent_writes_same_session_lock_do_not_interleave(tmp_path: A
             close()
 
 
+async def test_second_writer_is_blocked_while_first_holds_the_session_lock(
+    tmp_path: Any,
+) -> None:
+    async with _engine(tmp_path) as engine:
+        await _create_log_table(engine)
+        entered_a = asyncio.Event()
+        release_a = asyncio.Event()
+        events: list[str] = []
+        session_id = "session-lock-held"
+
+        async def work_a(conn: AsyncConnection) -> None:
+            events.append("A:start")
+            await conn.execute(text("INSERT INTO tx_log (tx, n) VALUES ('A', 1)"))
+            entered_a.set()
+            await release_a.wait()
+            events.append("A:end")
+
+        async def work_b(conn: AsyncConnection) -> None:
+            events.append("B:start")
+            await conn.execute(text("INSERT INTO tx_log (tx, n) VALUES ('B', 1)"))
+            events.append("B:end")
+
+        task_a = asyncio.create_task(write_tx(engine, work_a, session_id=session_id))
+        await entered_a.wait()
+        lock = db._lock_for_session(session_id)
+        assert lock.locked() is True
+
+        task_b = asyncio.create_task(write_tx(engine, work_b, session_id=session_id))
+        # Let B's task run repeatedly while A still holds the lock. If the lock
+        # did not block it, B would start its work (and insert its row) here.
+        for _ in range(10):
+            await asyncio.sleep(0)
+        await asyncio.sleep(0.05)
+        assert events == ["A:start"]
+        assert task_b.done() is False
+        assert await _log_rows(engine) == []
+
+        release_a.set()
+        await asyncio.gather(task_a, task_b)
+
+        assert events == ["A:start", "A:end", "B:start", "B:end"]
+        assert lock.locked() is False
+        assert task_b.done() is True
+        assert [row[1] for row in await _log_rows(engine)] == ["A", "B"]
+
+
 async def test_concurrent_writes_without_lock_wait_on_sqlite_and_serialize(
     tmp_path: Any,
 ) -> None:
