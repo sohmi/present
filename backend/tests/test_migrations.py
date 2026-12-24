@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -300,3 +301,235 @@ def test_upgrade_from_m1_preserves_existing_data(
         assert conn.execute(
             "SELECT COUNT(*) FROM experiences WHERE id = ?", (active_id,)
         ).fetchone() == (1,)
+
+
+def test_upgrade_from_m3_preserves_session_data(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "m3-to-m4.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db_path.as_posix()}")
+    config = Config(str(BACKEND_DIR / "alembic.ini"))
+
+    command.upgrade(config, M3_REVISION)
+
+    host_id = "11111111-1111-1111-1111-111111111111"
+    host_session_id = "22222222-2222-2222-2222-222222222222"
+    experience_id = "33333333-3333-3333-3333-333333333333"
+    experience_block_id = "44444444-4444-4444-4444-444444444444"
+    session_id = "55555555-5555-5555-5555-555555555555"
+    welcome_block_id = "66666666-6666-6666-6666-666666666666"
+    poll_block_id = "77777777-7777-7777-7777-777777777777"
+    participant_a_id = "88888888-8888-8888-8888-888888888888"
+    participant_b_id = "99999999-9999-9999-9999-999999999999"
+    created_at = "2026-12-23T10:00:00.000000Z"
+    started_at = "2026-12-23T10:01:00.000000Z"
+    joined_at = "2026-12-23T10:02:00.000000Z"
+    expires_at = "2027-01-22T10:00:00.000000Z"
+    poll_config = {"question": "Ready?", "options": ["Yes", "No"]}
+    welcome_config = {"title": "Welcome", "body": "M3 session data"}
+
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute(
+            "INSERT INTO users (id, email, password_hash, display_name, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (host_id, "m3-host@example.com", "$argon2id$legacy", "M3 Host", created_at),
+        )
+        conn.execute(
+            "INSERT INTO user_sessions "
+            "(id, user_id, token_hash, expires_at, created_at, last_seen_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (host_session_id, host_id, "1" * 64, expires_at, created_at, created_at),
+        )
+        conn.execute(
+            "INSERT INTO experiences "
+            "(id, owner_id, title, description, draft_version, published_snapshot, "
+            "published_revision, published_at, deleted_at, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                experience_id,
+                host_id,
+                "Legacy M3 Experience",
+                "M3 session rows must survive M4",
+                5,
+                json.dumps(
+                    {
+                        "title": "Legacy M3 Experience",
+                        "description": "M3 session rows must survive M4",
+                        "blocks": [
+                            {
+                                "id": welcome_block_id,
+                                "position": 0,
+                                "type": "welcome",
+                                "config": welcome_config,
+                            },
+                            {
+                                "id": poll_block_id,
+                                "position": 1,
+                                "type": "poll",
+                                "config": poll_config,
+                            },
+                        ],
+                    }
+                ),
+                3,
+                created_at,
+                None,
+                created_at,
+                created_at,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO experience_blocks "
+            "(id, experience_id, position, type, config, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                experience_block_id,
+                experience_id,
+                0,
+                "welcome",
+                json.dumps(welcome_config),
+                created_at,
+                created_at,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO sessions "
+            "(id, experience_id, host_id, experience_title, published_revision, "
+            "status, join_code, current_block_id, revision, created_at, started_at, ended_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                session_id,
+                experience_id,
+                host_id,
+                "Legacy M3 Session",
+                3,
+                "live",
+                "M3KEEP",
+                poll_block_id,
+                12,
+                created_at,
+                started_at,
+                None,
+            ),
+        )
+        conn.executemany(
+            "INSERT INTO session_blocks "
+            "(session_id, block_id, position, type, config, state) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    session_id,
+                    welcome_block_id,
+                    0,
+                    "welcome",
+                    json.dumps(welcome_config),
+                    "closed",
+                ),
+                (
+                    session_id,
+                    poll_block_id,
+                    1,
+                    "poll",
+                    json.dumps(poll_config),
+                    "open",
+                ),
+            ],
+        )
+        conn.executemany(
+            "INSERT INTO participants "
+            "(id, session_id, display_name, display_name_normalized, token_hash, "
+            "joined_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            [
+                (
+                    participant_a_id,
+                    session_id,
+                    "Ada",
+                    "ada",
+                    "a" * 64,
+                    joined_at,
+                    joined_at,
+                ),
+                (
+                    participant_b_id,
+                    session_id,
+                    "Grace",
+                    "grace",
+                    "b" * 64,
+                    joined_at,
+                    joined_at,
+                ),
+            ],
+        )
+        conn.commit()
+        tracked_tables = sorted(M1_TABLES | M2_TABLES | M3_TABLES)
+        before = {
+            table: conn.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+            for table in tracked_tables
+        }
+        assert before["sessions"][0][0] == session_id
+        assert len(before["session_blocks"]) == 2
+        assert len(before["participants"]) == 2
+
+    # Upgrade to M4 head: every pre-existing M1-M3 row stays byte-for-byte intact.
+    command.upgrade(config, EXPECTED_HEAD)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
+            (EXPECTED_HEAD,)
+        ]
+        tables = _tables(conn)
+        assert tables >= M1_TABLES | M2_TABLES | M3_TABLES | M4_TABLES | {"alembic_version"}
+        after = {
+            table: conn.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+            for table in tracked_tables
+        }
+        assert after == before
+        assert conn.execute("SELECT COUNT(*) FROM responses").fetchone() == (0,)
+
+        # The new M4 table accepts rows referencing pre-existing M3 session data.
+        response_id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute(
+            "INSERT INTO responses "
+            "(id, session_id, block_id, participant_id, answer, idempotency_key, "
+            "request_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                response_id,
+                session_id,
+                poll_block_id,
+                participant_a_id,
+                json.dumps("Yes"),
+                "legacy-upgrade-key",
+                "c" * 64,
+                joined_at,
+            ),
+        )
+        conn.commit()
+        stored = conn.execute(
+            "SELECT session_id, block_id, participant_id, answer, idempotency_key, "
+            "request_hash FROM responses WHERE id = ?",
+            (response_id,),
+        ).fetchone()
+        assert stored == (
+            session_id,
+            poll_block_id,
+            participant_a_id,
+            json.dumps("Yes"),
+            "legacy-upgrade-key",
+            "c" * 64,
+        )
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+    # Downgrading back to M3 drops only responses and leaves M3 data intact.
+    command.downgrade(config, M3_REVISION)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
+            (M3_REVISION,)
+        ]
+        assert "responses" not in _tables(conn)
+        downgraded = {
+            table: conn.execute(f"SELECT * FROM {table} ORDER BY rowid").fetchall()
+            for table in tracked_tables
+        }
+        assert downgraded == before
