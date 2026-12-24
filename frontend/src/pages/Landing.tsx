@@ -55,6 +55,12 @@ export function Landing() {
             Blocks
           </a>
           <Link
+            to="/join"
+            className="rounded-pill px-3 py-2 text-sm font-semibold text-ink-muted transition-colors duration-150 hover:text-ink"
+          >
+            Join a session
+          </Link>
+          <Link
             to="/login"
             className="rounded-pill px-3 py-2 text-sm font-semibold text-ink-muted transition-colors duration-150 hover:text-ink"
           >
@@ -166,7 +172,7 @@ export function Landing() {
             </div>
 
             <p className="mt-4 text-xs leading-relaxed text-ink-muted">
-              Static shell preview. Joining, live snapshots, and voting arrive in later milestones.
+              Preview only. Live sessions follow the host automatically; poll voting arrives next.
             </p>
           </div>
         </section>
@@ -256,7 +262,7 @@ export function Landing() {
       <footer className="border-t border-line bg-surface">
         <div className="mx-auto flex w-full max-w-shell flex-col gap-2 px-5 py-6 text-sm text-ink-muted sm:flex-row sm:items-center sm:justify-between sm:px-8">
           <p>Working title placeholder · product name still open.</p>
-          <p>M1 host accounts · Vite + React + TypeScript + Tailwind</p>
+          <p>M3 live sessions · Vite + React + TypeScript + Tailwind</p>
         </div>
       </footer>
     </div>

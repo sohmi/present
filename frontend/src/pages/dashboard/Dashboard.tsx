@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 
 import { Brand } from '../../components/Brand';
+import { SessionStatusBadge } from '../../components/SessionStatusBadge';
 import { ApiError, type ExperienceSummary } from '../../lib/api';
 import { useLogout, useMe } from '../../lib/auth';
 import {
@@ -11,6 +12,8 @@ import {
   useExperiences,
   useUpdateExperience,
 } from '../../lib/experiences';
+import { useCreateSession, useSessions } from '../../lib/sessions';
+import { formatSessionTime } from '../../lib/sessionUi';
 
 const cardAccents = ['border-t-primary', 'border-t-sky', 'border-t-green'] as const;
 
@@ -37,7 +40,9 @@ export function Dashboard() {
   const navigate = useNavigate();
   const logout = useLogout();
   const experiencesQuery = useExperiences();
+  const sessionsQuery = useSessions();
   const createExperience = useCreateExperience();
+  const createSession = useCreateSession();
   const updateExperience = useUpdateExperience();
   const duplicateExperience = useDuplicateExperience();
   const deleteExperience = useDeleteExperience();
@@ -117,6 +122,17 @@ export function Dashboard() {
       await duplicateExperience.mutateAsync(experience.id);
     } catch (error) {
       setActionError(errorMessage(error, 'Could not duplicate the experience.'));
+    }
+  };
+
+  const handleStartSession = async (experience: ExperienceSummary) => {
+    setActionError(null);
+    setStaleNotice(null);
+    try {
+      const session = await createSession.mutateAsync(experience.id);
+      navigate(`/sessions/${session.session_id}/control`);
+    } catch (error) {
+      setActionError(errorMessage(error, 'Could not start the session.'));
     }
   };
 
@@ -274,6 +290,8 @@ export function Dashboard() {
                   duplicateExperience.isPending && duplicateExperience.variables === experience.id;
                 const isDeleting =
                   deleteExperience.isPending && deleteExperience.variables === experience.id;
+                const isStarting =
+                  createSession.isPending && createSession.variables === experience.id;
 
                 return (
                   <li key={experience.id}>
@@ -349,6 +367,16 @@ export function Dashboard() {
                         </form>
                       ) : (
                         <div className="mt-5 flex flex-wrap gap-2">
+                          {experience.published_revision > 0 ? (
+                            <button
+                              type="button"
+                              onClick={() => void handleStartSession(experience)}
+                              disabled={isStarting}
+                              className="inline-flex min-h-10 items-center justify-center rounded-pill border border-green bg-green-soft px-4 text-sm font-bold text-green-ink transition-colors duration-150 hover:border-green-ink disabled:cursor-not-allowed disabled:opacity-60"
+                            >
+                              {isStarting ? 'Starting…' : 'Start session'}
+                            </button>
+                          ) : null}
                           <Link
                             to={`/experiences/${experience.id}/editor`}
                             className="inline-flex min-h-10 items-center justify-center rounded-pill bg-primary px-4 text-sm font-bold text-ink shadow-soft transition-colors duration-150 hover:bg-primary-soft"
@@ -408,6 +436,95 @@ export function Dashboard() {
                           )}
                         </div>
                       )}
+                    </article>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </section>
+
+        <section aria-labelledby="recent-sessions-heading" className="mt-12">
+          <div className="max-w-2xl">
+            <h2 id="recent-sessions-heading" className="font-display text-2xl font-bold">
+              Recent sessions
+            </h2>
+            <p className="mt-1 text-sm text-ink-muted">
+              Every session you have launched, newest first. Ended sessions stay here even if their
+              experience was later deleted.
+            </p>
+          </div>
+
+          {sessionsQuery.isPending ? (
+            <p role="status" className="mt-4 text-ink-muted">
+              Loading sessions…
+            </p>
+          ) : sessionsQuery.isError ? (
+            <div
+              role="alert"
+              className="mt-4 rounded-card border border-primary bg-primary-soft px-4 py-3 text-sm font-semibold text-primary-strong"
+            >
+              <p>{errorMessage(sessionsQuery.error, 'Could not load your sessions.')}</p>
+              <button
+                type="button"
+                onClick={() => void sessionsQuery.refetch()}
+                className="mt-3 inline-flex min-h-10 items-center justify-center rounded-pill border border-line bg-surface px-4 text-sm font-bold text-ink hover:border-primary"
+              >
+                Try again
+              </button>
+            </div>
+          ) : (sessionsQuery.data ?? []).length === 0 ? (
+            <div className="mt-4 rounded-card border border-dashed border-line bg-surface p-8 text-center">
+              <p className="font-display text-lg font-bold">No sessions yet</p>
+              <p className="mt-1 text-sm text-ink-muted">
+                Publish an experience and choose Start session to launch your first one.
+              </p>
+            </div>
+          ) : (
+            <ul aria-label="Recent sessions" className="mt-4 grid gap-4 md:grid-cols-2">
+              {(sessionsQuery.data ?? []).map((session) => {
+                const created = formatSessionTime(session.created_at);
+                const ended = formatSessionTime(session.ended_at);
+                return (
+                  <li key={session.id}>
+                    <article
+                      aria-labelledby={`session-title-${session.id}`}
+                      className="flex h-full flex-col rounded-card border border-t-4 border-line border-t-sky bg-surface p-5 shadow-soft"
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <h3
+                          id={`session-title-${session.id}`}
+                          className="min-w-0 break-words font-display text-lg font-bold"
+                        >
+                          {session.experience_title}
+                        </h3>
+                        <SessionStatusBadge status={session.status} />
+                      </div>
+                      <p className="mt-2 text-sm font-semibold text-ink-muted">
+                        Join code{' '}
+                        <span className="font-display font-bold tracking-[0.12em] text-ink">
+                          {session.join_code}
+                        </span>
+                        {' · '}Published rev {session.published_revision}
+                      </p>
+                      <p className="mt-1 text-xs font-semibold text-ink-muted">
+                        {created ? `Created ${created}` : null}
+                        {ended ? ` · Ended ${ended}` : null}
+                      </p>
+                      <div className="mt-4 flex flex-wrap gap-2">
+                        <Link
+                          to={`/sessions/${encodeURIComponent(session.id)}/control`}
+                          className="inline-flex min-h-10 items-center justify-center rounded-pill bg-primary px-4 text-sm font-bold text-ink shadow-soft transition-colors duration-150 hover:bg-primary-soft"
+                        >
+                          {session.status === 'ended' ? 'View session' : 'Open control room'}
+                        </Link>
+                        <Link
+                          to={`/sessions/${encodeURIComponent(session.id)}/present`}
+                          className={secondaryButtonClass}
+                        >
+                          Present
+                        </Link>
+                      </div>
                     </article>
                   </li>
                 );

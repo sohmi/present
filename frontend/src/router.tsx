@@ -8,11 +8,27 @@ import { Signup } from './pages/auth/Signup';
 import { Dashboard } from './pages/dashboard/Dashboard';
 import { Editor } from './pages/editor/Editor';
 import { Preview } from './pages/editor/Preview';
+import { Join } from './pages/participant/Join';
+import { Participant } from './pages/participant/Participant';
+import { ControlRoom } from './pages/session/ControlRoom';
+import { Present } from './pages/session/Present';
 
 export const routes: RouteObject[] = [
   {
     path: '/',
     element: <Landing />,
+  },
+  {
+    path: '/join',
+    element: <Join />,
+  },
+  {
+    path: '/s/:code',
+    element: <Join />,
+  },
+  {
+    path: '/participant',
+    element: <Participant />,
   },
   {
     element: <GuestOnly />,
@@ -41,6 +57,14 @@ export const routes: RouteObject[] = [
       {
         path: '/experiences/:id/preview',
         element: <Preview />,
+      },
+      {
+        path: '/sessions/:id/control',
+        element: <ControlRoom />,
+      },
+      {
+        path: '/sessions/:id/present',
+        element: <Present />,
       },
     ],
   },
