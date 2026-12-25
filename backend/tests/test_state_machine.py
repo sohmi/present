@@ -16,12 +16,21 @@ from app.modules.sessions.state_machine import (
 )
 
 SessionStatus = Literal["lobby", "live", "paused", "ended"]
-BlockType = Literal["welcome", "content", "poll"]
-BlockState = Literal["pending", "open", "closed", "revealed"]
+BlockType = Literal["welcome", "content", "poll", "emoji_battle"]
+BlockState = Literal["pending", "open", "closed", "revealed", "ready", "active", "finalized"]
 
 STATUSES: tuple[SessionStatus, ...] = ("lobby", "live", "paused", "ended")
-BLOCK_TYPES: tuple[BlockType, ...] = ("welcome", "content", "poll")
-BLOCK_STATES: tuple[BlockState, ...] = ("pending", "open", "closed", "revealed")
+BLOCK_TYPES: tuple[BlockType, ...] = ("welcome", "content", "poll", "emoji_battle")
+BLOCK_STATES: tuple[BlockState, ...] = (
+    "pending",
+    "open",
+    "closed",
+    "revealed",
+    "ready",
+    "active",
+    "finalized",
+)
+BATTLE_STATES = ("pending", "open", "ready", "active", "finalized")
 
 
 def make_state(
@@ -81,6 +90,12 @@ def _expected_single_block(
     if status == "ended":
         return error("session_ended")
     if action == "end":
+        if (
+            block_type == "emoji_battle"
+            and status != "lobby"
+            and block_state in {"open", "ready", "active"}
+        ):
+            return ok("ended", "finalized", "b0")
         return ok("ended", block_state, "b0" if status != "lobby" else None)
     if action == "pause":
         return ok("paused", block_state, "b0") if status == "live" else error("invalid_action")
@@ -94,7 +109,7 @@ def _expected_single_block(
                 return error("invalid_action")
             entered = (
                 "open"
-                if block_type in {"welcome", "content"} and block_state == "pending"
+                if block_type in {"welcome", "content", "emoji_battle"} and block_state == "pending"
                 else block_state
             )
             return ok("live", entered, "b0")
@@ -103,6 +118,24 @@ def _expected_single_block(
     # open / close / reveal
     if status in {"lobby", "paused"}:
         return error("invalid_action")
+    if block_type == "emoji_battle":
+        if action == "open":
+            if block_state == "pending":
+                return ok("live", "open", "b0")
+            if block_state == "open":
+                return ok("live", "ready", "b0")
+            if block_state in {"ready", "active"}:
+                return error("already_started")
+            return error("battle_finalized")
+        if action == "close":
+            return error("invalid_action")
+        if action == "reveal":
+            if block_state == "pending":
+                return error("block_not_active")
+            if block_state == "finalized":
+                return error("already_revealed")
+            return ok("live", "finalized", "b0")
+        raise AssertionError(action)
     if action == "open":
         if block_type != "poll":
             return error("invalid_action")
@@ -131,11 +164,12 @@ def _expected_single_block(
 
 
 def test_every_status_block_type_block_state_and_action() -> None:
-    """Exhaustive matrix: 4 statuses × 3 types × 4 states × 8 actions = 384 cases."""
+    """Exhaustive matrix over every status × type × valid state × action."""
     checked = 0
     for status in STATUSES:
         for block_type in BLOCK_TYPES:
-            for block_state in BLOCK_STATES:
+            states = BATTLE_STATES if block_type == "emoji_battle" else BLOCK_STATES[:4]
+            for block_state in states:
                 for action in SESSION_ACTIONS:
                     checked += 1
                     in_lobby = status == "lobby"
@@ -183,7 +217,7 @@ def test_every_status_block_type_block_state_and_action() -> None:
                             action,
                         )
                         assert excinfo.value.message
-    assert checked == 4 * 3 * 4 * 8
+    assert checked == 4 * (3 * 4 + 5) * 8
 
 
 def test_lobby_next_opens_display_and_keeps_poll_pending() -> None:
@@ -426,3 +460,78 @@ def test_state_sequence_keeps_invariant_after_every_step() -> None:
         "content": "closed",
         "poll": "revealed",
     }
+
+
+def test_battle_auto_opens_on_arrival_and_open_starts_ready() -> None:
+    lobby = make_state("lobby", [("b0", "emoji_battle", "pending")])
+    live = apply(lobby, "next")
+    assert live.status == "live"
+    assert live.current_block_id == "b0"
+    assert block_states(live) == {"b0": "open"}
+
+    ready = apply(live, "open")
+    assert block_states(ready) == {"b0": "ready"}
+    for state in ("ready", "active"):
+        current = make_state("live", [("b0", "emoji_battle", state)], current_block_id="b0")
+        with pytest.raises(ActionError) as excinfo:
+            apply(current, "open")
+        assert excinfo.value.code == "already_started"
+    finalized = make_state("live", [("b0", "emoji_battle", "finalized")], current_block_id="b0")
+    with pytest.raises(ActionError) as excinfo:
+        apply(finalized, "open")
+    assert excinfo.value.code == "battle_finalized"
+
+
+def test_battle_close_is_rejected_and_reveal_finalizes() -> None:
+    for state in BATTLE_STATES:
+        current = make_state("live", [("b0", "emoji_battle", state)], current_block_id="b0")
+        with pytest.raises(ActionError) as excinfo:
+            apply(current, "close")
+        assert excinfo.value.code == "invalid_action"
+    for state in ("open", "ready", "active"):
+        current = make_state("live", [("b0", "emoji_battle", state)], current_block_id="b0")
+        revealed = apply(current, "reveal")
+        assert block_states(revealed) == {"b0": "finalized"}
+    pending = make_state("live", [("b0", "emoji_battle", "pending")], current_block_id="b0")
+    with pytest.raises(ActionError) as excinfo:
+        apply(pending, "reveal")
+    assert excinfo.value.code == "block_not_active"
+    finalized = make_state("live", [("b0", "emoji_battle", "finalized")], current_block_id="b0")
+    with pytest.raises(ActionError) as excinfo:
+        apply(finalized, "reveal")
+    assert excinfo.value.code == "already_revealed"
+
+
+def test_battle_navigation_and_end_finalize_and_never_reopen() -> None:
+    for state in ("open", "ready", "active"):
+        state_obj = make_state(
+            "live",
+            [("b0", "emoji_battle", state), ("b1", "content", "pending")],
+            current_block_id="b0",
+        )
+        moved = apply(state_obj, "next")
+        assert moved.current_block_id == "b1"
+        assert block_states(moved) == {"b0": "finalized", "b1": "open"}
+        back = apply(moved, "previous")
+        assert back.current_block_id == "b0"
+        assert block_states(back) == {"b0": "finalized", "b1": "closed"}
+
+    active = make_state(
+        "live",
+        [("b0", "emoji_battle", "active"), ("b1", "content", "pending")],
+        current_block_id="b0",
+    )
+    ended = apply(active, "end")
+    assert ended.status == "ended"
+    assert block_states(ended) == {"b0": "finalized", "b1": "pending"}
+
+
+def test_battle_pause_resume_preserve_block_state() -> None:
+    for state in ("open", "ready", "active"):
+        live = make_state("live", [("b0", "emoji_battle", state)], current_block_id="b0")
+        paused = apply(live, "pause")
+        assert paused.status == "paused"
+        assert block_states(paused) == {"b0": state}
+        resumed = apply(paused, "resume")
+        assert resumed.status == "live"
+        assert block_states(resumed) == {"b0": state}

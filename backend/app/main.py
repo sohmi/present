@@ -21,12 +21,14 @@ from app.core.csrf import (
 from app.core.errors import error_response, register_error_handlers
 from app.db import create_db_engine, read_tx
 from app.modules.auth.routes import router as auth_router
+from app.modules.emoji_battle.scheduler import BattleScheduler
 from app.modules.experiences.routes import blocks_router
 from app.modules.experiences.routes import router as experiences_router
 from app.modules.interactions.routes import router as interactions_router
 from app.modules.participants.routes import router as participants_router
 from app.modules.realtime.hub import RealtimeHub
 from app.modules.realtime.routes import ws_router
+from app.modules.sessions import service as sessions_service
 from app.modules.sessions.routes import router as sessions_router
 
 FRONTEND_DIST_DIR = PROJECT_ROOT / "frontend" / "dist"
@@ -37,11 +39,31 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
     engine = create_db_engine(settings.database_url)
     app.state.engine = engine
-    app.state.realtime = RealtimeHub(engine, public_app_url=settings.public_app_url)
+    hub = RealtimeHub(engine, public_app_url=settings.public_app_url)
+    app.state.realtime = hub
+
+    async def on_battle_changed(session_id: str) -> None:
+        payloads = await sessions_service.read_broadcast_payloads(
+            engine, session_id, public_app_url=settings.public_app_url
+        )
+        if payloads is None:
+            return
+        host_state, public_state, own_submissions = payloads
+        hub.broadcast(
+            session_id,
+            host_state=host_state,
+            public_state=public_state,
+            own_submissions=own_submissions,
+        )
+
+    scheduler = BattleScheduler(engine, on_changed=on_battle_changed)
+    app.state.battle_scheduler = scheduler
+    await scheduler.start()
     try:
         yield
     finally:
-        await app.state.realtime.close_all()
+        await scheduler.stop()
+        await hub.close_all()
         await engine.dispose()
 
 

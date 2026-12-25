@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.config import Settings
 from app.modules.auth.service import SESSION_COOKIE
+from app.modules.emoji_battle.scheduler import BattleScheduler
 from app.modules.realtime.hub import RealtimeHub
 from app.modules.sessions import service
 from app.modules.sessions.schemas import SessionControlIn, SessionCreateIn
@@ -24,6 +25,11 @@ def _engine(request: Request) -> AsyncEngine:
 def _hub(request: Request) -> RealtimeHub:
     hub: RealtimeHub = request.app.state.realtime
     return hub
+
+
+def _scheduler(request: Request) -> BattleScheduler | None:
+    scheduler: BattleScheduler | None = getattr(request.app.state, "battle_scheduler", None)
+    return scheduler
 
 
 def _settings(request: Request) -> Settings:
@@ -99,4 +105,7 @@ async def control_session(
         public_state=mutation.public_state,
         own_submissions=mutation.own_submissions,
     )
+    scheduler = _scheduler(request)
+    if scheduler is not None:
+        await scheduler.refresh(session_id)
     return hub.decorate_host_state(mutation.host_state, session_id)

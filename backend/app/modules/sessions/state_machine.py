@@ -10,15 +10,20 @@ state × action combination.
 Rules implemented (PLAN.md §6):
 
 * Session: ``lobby → live ⇄ paused → ended``.
-* Block: ``pending → open → closed → revealed``.
+* Block: ``pending → open → closed → revealed`` (display/poll) and
+  ``pending → open → ready → active → finalized`` (emoji_battle).
 * Display blocks (welcome/content) open automatically on arrival; ``revealed``
   is unreachable and ``open``/``close``/``reveal`` are rejected.
 * Polls use all four states. A pending poll stays pending on arrival and needs
   the explicit host ``open`` action. ``open`` on a closed poll reopens it;
   revealed polls can never be reopened.
-* Leave rule: an open block becomes closed when left via next/previous; other
-  states stay unchanged. Enter rule: a pending display block opens on arrival;
-  a pending poll stays pending; closed/revealed stay as they are.
+* Battles auto-open on arrival; ``open`` on an open battle starts the get-ready
+  phase (``ready``). ``reveal``, leaving via next/previous, or ``end`` finalizes
+  a battle early; ``close`` is rejected.
+* Leave rule: an open block becomes closed when left via next/previous (a
+  battle in open/ready/active becomes finalized); other states stay unchanged.
+  Enter rule: a pending display block or pending battle opens on arrival; a
+  pending poll stays pending; closed/revealed/finalized stay as they are.
 * At most one block is open and an open block is always the current block.
 """
 
@@ -29,7 +34,7 @@ from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 SessionStatus = Literal["lobby", "live", "paused", "ended"]
-BlockState = Literal["pending", "open", "closed", "revealed"]
+BlockState = Literal["pending", "open", "closed", "revealed", "ready", "active", "finalized"]
 SessionAction = Literal["next", "previous", "open", "close", "reveal", "pause", "resume", "end"]
 
 SESSION_ACTIONS: tuple[str, ...] = (
@@ -105,14 +110,20 @@ def _current_block(state: SessionState, ordered: Sequence[BlockSnapshot]) -> Blo
 
 
 def _enter_block(block: BlockSnapshot) -> BlockSnapshot:
-    """Enter rule: pending display opens; pending poll stays pending."""
-    if block.state == "pending" and block.type in DISPLAY_BLOCK_TYPES:
+    """Enter rule: pending display/battle opens; pending poll stays pending."""
+    if block.state == "pending" and (
+        block.type in DISPLAY_BLOCK_TYPES or block.type == "emoji_battle"
+    ):
         return replace(block, state="open")
     return block
 
 
 def _leave_block(block: BlockSnapshot) -> BlockSnapshot:
-    """Leave rule: open becomes closed; pending/closed/revealed unchanged."""
+    """Leave rule: open poll closes; active battle finalizes; others unchanged."""
+    if block.type == "emoji_battle":
+        if block.state in {"open", "ready", "active"}:
+            return replace(block, state="finalized")
+        return block
     if block.state == "open":
         return replace(block, state="closed")
     return block
@@ -175,10 +186,19 @@ def apply_action(
         raise ActionError("session_ended", "This session has ended.")
 
     if action == "end":
+        ended_blocks = list(ordered)
+        if session_state.current_block_id is not None:
+            for index, block in enumerate(ended_blocks):
+                if (
+                    block.id == session_state.current_block_id
+                    and block.type == "emoji_battle"
+                    and block.state in {"open", "ready", "active"}
+                ):
+                    ended_blocks[index] = replace(block, state="finalized")
         return SessionSnapshot(
             status="ended",
             current_block_id=session_state.current_block_id,
-            blocks=tuple(ordered),
+            blocks=tuple(ended_blocks),
         )
 
     if action == "pause":
@@ -212,8 +232,23 @@ def apply_action(
 
     current = _current_block(session_state, ordered)
     is_poll = current.type == "poll"
+    is_battle = current.type == "emoji_battle"
 
     if action == "open":
+        if is_battle:
+            if current.state == "pending":
+                new_state = "open"
+            elif current.state == "open":
+                new_state = "ready"
+            elif current.state in {"ready", "active"}:
+                raise ActionError("already_started", "This battle has already started.")
+            else:
+                raise ActionError("battle_finalized", "This battle has already finished.")
+            return SessionSnapshot(
+                status=session_state.status,
+                current_block_id=session_state.current_block_id,
+                blocks=tuple(_set_block_state(ordered, current.id, new_state)),
+            )
         if not is_poll:
             raise _invalid("Only a poll can be opened.")
         if current.state == "open":
@@ -241,6 +276,16 @@ def apply_action(
         )
 
     if action == "reveal":
+        if is_battle:
+            if current.state == "pending":
+                raise ActionError("block_not_active", "This battle is not open.")
+            if current.state == "finalized":
+                raise ActionError("already_revealed", "This battle has already finished.")
+            return SessionSnapshot(
+                status=session_state.status,
+                current_block_id=session_state.current_block_id,
+                blocks=tuple(_set_block_state(ordered, current.id, "finalized")),
+            )
         if not is_poll:
             raise _invalid("Only a poll can be revealed.")
         if current.state == "pending":
