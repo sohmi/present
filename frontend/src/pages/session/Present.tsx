@@ -7,7 +7,8 @@ import { SessionStatusBadge } from '../../components/SessionStatusBadge';
 import { ApiError, type PublicSessionState } from '../../lib/api';
 import { blockStageClass } from '../../lib/blockUi';
 import { usePresent } from '../../lib/sessions';
-import { useRevisionedSocket } from '../../lib/ws';
+import { usePollRevealSignal } from '../../lib/usePollRevealSignal';
+import { useRevisionedSocket, type SnapshotDelivery } from '../../lib/ws';
 
 interface LivePublicState {
   sessionId: string;
@@ -19,9 +20,12 @@ export function Present() {
   const sessionId = id ?? '';
   const presentQuery = usePresent(id);
   const [live, setLive] = useState<LivePublicState | null>(null);
+  const currentState = live && live.sessionId === sessionId ? live.snapshot : null;
+  const { signal: revealSignal, observeSnapshot } = usePollRevealSignal(sessionId, currentState);
 
   const handleSnapshot = useCallback(
-    (snapshot: PublicSessionState) => {
+    (snapshot: PublicSessionState, delivery: SnapshotDelivery) => {
+      observeSnapshot(snapshot, delivery);
       setLive((previous) => {
         const previousSnapshot =
           previous && previous.sessionId === sessionId ? previous.snapshot : null;
@@ -31,7 +35,7 @@ export function Present() {
         return { sessionId, snapshot };
       });
     },
-    [sessionId],
+    [observeSnapshot, sessionId],
   );
 
   useRevisionedSocket<PublicSessionState>({
@@ -40,11 +44,19 @@ export function Present() {
     enabled: Boolean(sessionId),
   });
 
-  const state = live && live.sessionId === sessionId ? live.snapshot : null;
+  const state = currentState;
   const joinCode = state?.join_code ?? presentQuery.data?.join_code ?? null;
   const joinUrl = state?.join_url ?? presentQuery.data?.join_url ?? null;
   const status = state?.status ?? null;
   const currentBlock = state?.current_block ?? null;
+  const blockRevealSignal =
+    revealSignal &&
+    currentBlock &&
+    currentBlock.state === 'revealed' &&
+    revealSignal.sessionId === sessionId &&
+    revealSignal.blockId === currentBlock.id
+      ? revealSignal.token
+      : null;
 
   if (!joinCode) {
     if (presentQuery.isError) {
@@ -250,6 +262,7 @@ export function Present() {
               block={currentBlock}
               state={state}
               variant="present"
+              revealSignal={blockRevealSignal}
             />
           ) : null}
 

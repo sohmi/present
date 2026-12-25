@@ -1,7 +1,14 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import type { PublicBlock, PublicSessionState } from '../lib/api';
 import { blockAccentClass, blockEyebrowClass, blockLabel, blockStageClass } from '../lib/blockUi';
+import {
+  findPollWinners,
+  REVEAL_COUNTDOWN_SECONDS,
+  REVEAL_COUNTDOWN_STEP_MS,
+} from '../lib/pollReveal';
+import { usePrefersReducedMotion } from '../lib/usePrefersReducedMotion';
+import { Confetti } from './Confetti';
 import { PollBars } from './PollBars';
 
 type PublicBlockCardProps = {
@@ -12,7 +19,24 @@ type PublicBlockCardProps = {
   voteForm?: ReactNode;
   /** Vote acknowledgement or paused notice shown above the poll body. */
   voteStatus?: ReactNode;
+  /** Token that changes when this poll is revealed live while the screen is open. */
+  revealSignal?: number | null;
 };
+
+interface PollStageProps {
+  block: PublicBlock;
+  state: Pick<PublicSessionState, 'current_block_id' | 'distribution' | 'submission_count'>;
+  present: boolean;
+  revealSignal: number | null;
+  reducedMotion: boolean;
+  voteForm?: ReactNode;
+  voteStatus?: ReactNode;
+  stageClass: string;
+  contentClass: string;
+  headingClass: string;
+  eyebrowClass: string;
+  blobs: ReactNode;
+}
 
 function asText(value: unknown): string {
   return typeof value === 'string' ? value : '';
@@ -31,8 +55,10 @@ export function PublicBlockCard({
   variant = 'phone',
   voteForm,
   voteStatus,
+  revealSignal = null,
 }: PublicBlockCardProps) {
   const present = variant === 'present';
+  const reducedMotion = usePrefersReducedMotion();
   const stageClass = `block-enter relative isolate flex w-full flex-1 flex-col overflow-hidden ${blockStageClass[block.type]} ${
     present
       ? 'justify-center px-6 py-10 sm:px-12 sm:py-12 lg:px-20'
@@ -111,6 +137,67 @@ export function PublicBlockCard({
     );
   }
 
+  return (
+    <PollStage
+      key={revealSignal ?? 'static'}
+      block={block}
+      state={state}
+      present={present}
+      revealSignal={revealSignal}
+      reducedMotion={reducedMotion}
+      voteForm={voteForm}
+      voteStatus={voteStatus}
+      stageClass={stageClass}
+      contentClass={contentClass}
+      headingClass={headingClass}
+      eyebrowClass={eyebrowClass}
+      blobs={blobs}
+    />
+  );
+}
+
+/**
+ * Poll-specific stage. It is remounted with a key derived from the reveal
+ * signal token, so a new live reveal starts cleanly in its countdown phase
+ * without flashing final results first. Initial loads, refreshes, reconnects
+ * and revisits have no token and render final results immediately.
+ */
+function PollStage({
+  block,
+  state,
+  present,
+  revealSignal,
+  reducedMotion,
+  voteForm,
+  voteStatus,
+  stageClass,
+  contentClass,
+  headingClass,
+  eyebrowClass,
+  blobs,
+}: PollStageProps) {
+  const [countdownStep, setCountdownStep] = useState<number | null>(() =>
+    block.state === 'revealed' && revealSignal !== null && !reducedMotion
+      ? REVEAL_COUNTDOWN_SECONDS
+      : null,
+  );
+  const [celebrating, setCelebrating] = useState(false);
+
+  useEffect(() => {
+    if (countdownStep === null || reducedMotion) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (countdownStep > 1) {
+        setCountdownStep(countdownStep - 1);
+      } else {
+        setCountdownStep(null);
+        setCelebrating(true);
+      }
+    }, REVEAL_COUNTDOWN_STEP_MS);
+    return () => window.clearTimeout(timer);
+  }, [countdownStep, reducedMotion]);
+
   const question = asText(block.config.question);
   const options = Array.isArray(block.config.options)
     ? block.config.options.filter((option): option is string => typeof option === 'string')
@@ -121,7 +208,17 @@ export function PublicBlockCard({
     !pending && state.distribution !== null && state.current_block_id === block.id
       ? state.distribution
       : null;
-  const compactPresentOptions = present && Boolean(distribution);
+  const counting = revealed && countdownStep !== null && !reducedMotion;
+  const showResults = distribution !== null && !counting;
+  const winners =
+    revealed && distribution !== null
+      ? findPollWinners(options, distribution.counts, distribution.total)
+      : [];
+  const revealRace = revealed && celebrating && !reducedMotion;
+  const showConfetti = revealRace && showResults && winners.length > 0;
+  const tied = revealed && winners.length > 1;
+  const emptyPoll = revealed && distribution !== null && distribution.total <= 0;
+  const compactPresentOptions = present && Boolean(distribution) && !counting;
   const submissionCount =
     !pending && typeof state.submission_count === 'number' ? state.submission_count : null;
   const stateLabel =
@@ -237,7 +334,7 @@ export function PublicBlockCard({
               </p>
             ) : null}
 
-            {distribution ? (
+            {distribution && showResults ? (
               <section
                 aria-label="Poll results"
                 data-testid="poll-results"
@@ -256,6 +353,30 @@ export function PublicBlockCard({
                 >
                   {revealed ? 'Results' : 'Live results'}
                 </h3>
+                {emptyPoll ? (
+                  <p
+                    data-testid="poll-empty"
+                    className={
+                      present
+                        ? 'mt-2 text-lg font-semibold text-ink-muted'
+                        : 'mt-1 text-sm font-semibold text-ink-muted'
+                    }
+                  >
+                    No votes were cast.
+                  </p>
+                ) : null}
+                {tied ? (
+                  <p
+                    data-testid="poll-tie"
+                    className={
+                      present
+                        ? 'mt-2 font-display text-xl font-bold text-sunflower-ink'
+                        : 'mt-1 text-sm font-bold text-sunflower-ink'
+                    }
+                  >
+                    It&apos;s a tie — the top options share the lead.
+                  </p>
+                ) : null}
                 <div className={present ? 'mt-6' : 'mt-4'}>
                   <PollBars
                     options={options}
@@ -263,6 +384,10 @@ export function PublicBlockCard({
                     total={distribution.total}
                     size={present ? 'large' : 'compact'}
                     ariaLabel={revealed ? 'Revealed results' : 'Live results'}
+                    winners={revealed ? winners : []}
+                    motion={
+                      reducedMotion ? 'static' : !revealed ? 'grow' : revealRace ? 'race' : 'static'
+                    }
                   />
                 </div>
               </section>
@@ -270,6 +395,36 @@ export function PublicBlockCard({
           </>
         )}
       </div>
+      {showConfetti ? <Confetti variant={present ? 'present' : 'phone'} /> : null}
+      {counting ? (
+        <div
+          role="status"
+          aria-live="assertive"
+          data-testid="reveal-countdown"
+          className="absolute inset-0 z-40 grid place-items-center bg-green-soft"
+        >
+          <div className="text-center">
+            <p
+              className={
+                present
+                  ? 'text-lg font-extrabold uppercase tracking-[0.28em] text-green-ink sm:text-2xl'
+                  : 'text-sm font-extrabold uppercase tracking-[0.2em] text-green-ink'
+              }
+            >
+              Results in
+            </p>
+            <p
+              key={countdownStep}
+              data-testid="reveal-countdown-number"
+              className={`reveal-count mt-2 font-display font-extrabold leading-none text-green-ink ${
+                present ? 'text-[10rem] sm:text-[14rem]' : 'text-[8rem]'
+              }`}
+            >
+              {countdownStep}
+            </p>
+          </div>
+        </div>
+      ) : null}
     </article>
   );
 }

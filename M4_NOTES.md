@@ -16,7 +16,8 @@
 - `23a1cdd` test: drive voting, retry, replay and reveal in browser journey
 - `62704c4` docs: document M4 voting and results
 - `760aaa7` feat: show live poll results to participants after voting
-- follow-up (this commit): redesign Participant and Present around the current block
+- `3dc577d` feat: make Participant and Present current-block stages full screen
+- follow-up (this commit): add dramatic poll reveal sequence
 
 ## Implementation
 - **Backend:** `0005_m4_responses` adds `responses` with unique
@@ -68,6 +69,24 @@
   `transform: scaleX(fraction)`, animating growth on mount and updates. Under
   `prefers-reduced-motion: reduce`, block-enter, vote-pop and poll-bar animation
   and transitions are explicitly disabled (bars render at final size immediately).
+- **Poll reveal sequence:** `useRevisionedSocket` passes a `SnapshotDelivery`
+  `{live}` flag: the first accepted snapshot on each socket connection (fresh
+  load, refresh, reconnect sync) is `live: false`, later snapshots are `live:
+  true`. `usePollRevealSignal` (one per Present/Participant screen, fed from the
+  socket snapshot handler before state updates) raises `{sessionId, blockId,
+  token}` only when a live snapshot makes the current block a revealed poll from
+  a non-revealed state; it clears when the snapshot leaves that revealed poll or
+  session. `PublicBlockCard` remounts its poll stage from the token: a full-stage
+  `Results in` overlay counts 3 → 2 → 1 (700 ms per step, 2.1 s total) while
+  results, bars and live tallies stay hidden, then reveals `PollBars` in `race`
+  motion with winner highlight/badges (`Winner` for one, `Tied winner` for
+  equal top options, tie note, or `No votes were cast.` at zero) and decorative
+  `Confetti` only when there is at least one winner. Initial/refreshed/reconnected
+  revealed polls have no token and render static final results immediately with
+  no countdown or confetti, so reveals never replay. Under
+  `prefers-reduced-motion: reduce`, countdown and confetti are skipped and
+  results render static immediately with winners still marked; motion is
+  disabled via CSS and the live `matchMedia` hook. No new dependencies.
 - **Host/Present:** verified existing `ControlRoom` live tally/controls and
   Present reveal/hide; Vitest/E2E cover live tally from WS snapshots through
   reveal, voter-only participant live results, and Present never receiving
@@ -83,21 +102,37 @@
   votes), 2-vote 50/50 tally with both phones showing live results while
   Present stays distribution-free, API probes for replay 200 / key reuse 409 /
   duplicate 409, Reveal bars on all public views, Advance hiding results,
-  pause/resume, end, and dashboard. Also asserts block-colour stages, default
-  block/bar animation names on Present/phones, and Present computed animation/
-  transition `none` after `emulateMedia({ reducedMotion: 'reduce' })`.
+  pause/resume, end, and dashboard. On reveal, phones show the 3-2-1 countdown
+  with results and percentages hidden, then race bars, tied-winner highlights
+  and confetti; Present keeps reduced motion emulated so it jumps straight to
+  static final results with tie highlights and no countdown or confetti.
+  Reloading a revealed phone shows static final results with no replay. Also
+  asserts block-colour stages, default block/bar animation names on
+  Present/phones, and Present computed animation/transition `none` after
+  `emulateMedia({ reducedMotion: 'reduce' })`.
 
 ## Verification
-- Backend (change 1; backend unchanged in change 2): `ruff format --check .` 63
-  files formatted; `ruff check .` clean; `mypy app` 39 files clean;
-  `pytest --disable-warnings -ra` **115 passed, 1 warning in 205.89s** (stricter
-  voter/non-voter and presenter distribution assertions plus restart coverage).
+- Backend: unchanged since `760aaa7` (no backend files touched in changes 2–3);
+  last recorded backend run (change 1): `ruff format --check .` 63 files
+  formatted, `ruff check .` clean, `mypy app` 39 files clean, `pytest
+  --disable-warnings -ra` **115 passed, 1 warning in 205.89s**.
+- Frontend (change 1): `npm run format:check` pass, `npm run lint` pass;
+  `npm test` **56 passed (11 files)**.
 - Frontend (change 2 final): `npm run format:check` pass, `npm run lint` pass,
   `npm run typecheck` pass, `npm test` **56 passed (11 files)** in 8.80s
   (includes block-colour, transition-class and bar-transform assertions).
 - `npm run test:e2e` (change 2 final): build passed, **3 passed (50.1s)** (2
   session + 1 editor), against a fresh Alembic DB through `0005_m4_responses`,
   including block-colour, default animation and reduced-motion checks.
+- Frontend (change 3 final): `npm run format:check` pass, `npm run lint` pass,
+  `npm run typecheck` pass, `npm test -- --run` **67 passed (13 files)** in
+  9.27s (adds countdown timing/staged reveal, tied and zero-vote outcomes,
+  refresh/reconnect non-replay, confetti/winner markers and reduced-motion
+  coverage).
+- `npm run test:e2e` (change 3 final): build passed, `playwright test` **3
+  passed (16.9s)** (2 session + 1 editor), covering countdown, race bars,
+  50/50 tied winners and confetti on phones, static immediate results under
+  Present's reduced motion, and reload non-replay on a revealed poll.
 
 ## Unverified / not done
 - Manual two-phone LAN QA (real devices) — not performed; E2E uses headless

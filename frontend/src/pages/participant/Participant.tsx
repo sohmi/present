@@ -13,7 +13,8 @@ import {
 } from '../../lib/api';
 import { blockStageClass } from '../../lib/blockUi';
 import { useParticipantMe, useSubmitResponse } from '../../lib/sessions';
-import { useRevisionedSocket } from '../../lib/ws';
+import { usePollRevealSignal } from '../../lib/usePollRevealSignal';
+import { useRevisionedSocket, type SnapshotDelivery } from '../../lib/ws';
 
 interface LivePublicState {
   sessionId: string;
@@ -62,9 +63,18 @@ export function Participant() {
   const sessionId = participantQuery.data?.state.session_id ?? '';
   const [live, setLive] = useState<LivePublicState | null>(null);
   const [localVote, setLocalVote] = useState<LocalVote | null>(null);
+  const queryState = participantQuery.data?.state ?? null;
+  const liveSnapshot = live && live.sessionId === sessionId ? live.snapshot : null;
+  const currentState =
+    queryState === null
+      ? null
+      : liveSnapshot && liveSnapshot.revision >= queryState.revision
+        ? liveSnapshot
+        : queryState;
+  const { signal: revealSignal, observeSnapshot } = usePollRevealSignal(sessionId, currentState);
 
   const handleSnapshot = useCallback(
-    (snapshot: PublicSessionState) => {
+    (snapshot: PublicSessionState, delivery: SnapshotDelivery) => {
       setLive((previous) => {
         const previousSnapshot =
           previous && previous.sessionId === sessionId ? previous.snapshot : null;
@@ -73,8 +83,9 @@ export function Participant() {
         }
         return { sessionId, snapshot };
       });
+      observeSnapshot(snapshot, delivery);
     },
-    [sessionId],
+    [observeSnapshot, sessionId],
   );
 
   const socketStatus = useRevisionedSocket<PublicSessionState>({
@@ -137,10 +148,16 @@ export function Participant() {
 
   const participant = participantQuery.data.participant;
   const restState = participantQuery.data.state;
-  const liveSnapshot = live && live.sessionId === restState.session_id ? live.snapshot : null;
-  const state =
-    liveSnapshot && liveSnapshot.revision >= restState.revision ? liveSnapshot : restState;
+  const state = currentState ?? restState;
   const currentBlock = state.current_block;
+  const blockRevealSignal =
+    revealSignal &&
+    currentBlock &&
+    currentBlock.state === 'revealed' &&
+    revealSignal.sessionId === state.session_id &&
+    revealSignal.blockId === currentBlock.id
+      ? revealSignal.token
+      : null;
   const ownSubmission: OwnSubmission | null =
     currentBlock && state.own_submission?.block_id === currentBlock.id
       ? state.own_submission
@@ -277,6 +294,7 @@ export function Participant() {
                 block={currentBlock}
                 state={state}
                 variant="phone"
+                revealSignal={blockRevealSignal}
                 voteStatus={voteStatus}
                 voteForm={
                   canVote ? (

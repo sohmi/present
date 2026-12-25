@@ -38,6 +38,15 @@
   transform-origin: left center;
 }
 
+.poll-bar-fill-static {
+  animation: none !important;
+  transition: none !important;
+}
+
+.confetti-piece {
+  top: -12vh;
+}
+
 @media (prefers-reduced-motion: no-preference) {
   @keyframes block-enter {
     from {
@@ -67,6 +76,54 @@
     }
   }
 
+  @keyframes poll-bar-race {
+    from {
+      transform: scaleX(0);
+    }
+  }
+
+  @keyframes reveal-count-pop {
+    0% {
+      opacity: 0;
+      transform: scale(0.55);
+    }
+    60% {
+      opacity: 1;
+      transform: scale(1.08);
+    }
+    100% {
+      opacity: 1;
+      transform: scale(1);
+    }
+  }
+
+  @keyframes confetti-fall {
+    0% {
+      opacity: 0;
+      transform: translate3d(0, -12vh, 0) rotate(0deg);
+    }
+    10% {
+      opacity: 1;
+    }
+    100% {
+      opacity: 0;
+      transform: translate3d(var(--confetti-drift, 0px), 120vh, 0)
+        rotate(var(--confetti-rotate, 540deg));
+    }
+  }
+
+  @keyframes winner-pop {
+    0% {
+      transform: scale(0.94);
+    }
+    60% {
+      transform: scale(1.03);
+    }
+    100% {
+      transform: scale(1);
+    }
+  }
+
   .block-enter {
     animation: block-enter var(--motion-base) var(--ease-out-soft);
   }
@@ -78,6 +135,25 @@
   .poll-bar-fill {
     animation: poll-bar-grow 520ms var(--ease-out-soft);
     transition: transform 420ms var(--ease-out-soft);
+  }
+
+  .poll-bar-fill-race {
+    animation: poll-bar-race 900ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+  }
+
+  .reveal-count {
+    animation: reveal-count-pop 420ms var(--ease-out-soft);
+  }
+
+  .confetti-piece {
+    animation-name: confetti-fall;
+    animation-timing-function: linear;
+    animation-fill-mode: both;
+    will-change: transform, opacity;
+  }
+
+  .reveal-winner-pop {
+    animation: winner-pop 420ms var(--ease-out-soft) backwards;
   }
 }
 
@@ -93,7 +169,12 @@
 
   .block-enter,
   .vote-counted-pop,
-  .poll-bar-fill {
+  .poll-bar-fill,
+  .poll-bar-fill-race,
+  .poll-bar-fill-static,
+  .reveal-count,
+  .confetti-piece,
+  .reveal-winner-pop {
     animation: none !important;
     transition: none !important;
   }

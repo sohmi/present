@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { clearCsrfTokenCache } from './lib/api';
+import { REVEAL_COUNTDOWN_STEP_MS } from './lib/pollReveal';
 import { MockApi, makeUser } from './test/mockApi';
 import { renderApp } from './test/renderApp';
 import { MockWebSocket } from './test/mockWebSocket';
@@ -10,6 +11,20 @@ import { MockWebSocket } from './test/mockWebSocket';
 function installGlobals(mockApi: MockApi): void {
   vi.stubGlobal('fetch', mockApi.fetch);
   vi.stubGlobal('WebSocket', MockWebSocket);
+}
+
+function advanceCountdown(): void {
+  for (let step = 0; step < 3; step += 1) {
+    act(() => vi.advanceTimersByTime(REVEAL_COUNTDOWN_STEP_MS));
+  }
+}
+
+function pollResultRow(container: HTMLElement, option: string): HTMLElement {
+  const row = within(container).getByText(option).closest('li');
+  if (!row) {
+    throw new Error(`No poll result row for ${option}`);
+  }
+  return row;
 }
 
 function seedParticipantCookie(
@@ -377,16 +392,27 @@ describe('participant session screen', () => {
     expect(screen.getByText('Voting is open')).toBeInTheDocument();
     expect(screen.queryByTestId('poll-waiting')).not.toBeInTheDocument();
 
-    // Revealed (revision 6): distribution appears while the poll is current.
+    // Revealed (revision 6): the 3-2-1 countdown runs before distribution appears.
     session.blocks[0].state = 'revealed';
     session.revision = 6;
+    vi.useFakeTimers();
     act(() => socket.emit(mockApi.publicState('s1')));
     expect(screen.getByText('Results are in')).toBeInTheDocument();
+    expect(screen.getByTestId('reveal-countdown-number')).toHaveTextContent('3');
+    expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
+    expect(screen.queryByText(/67%/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('reveal-confetti')).not.toBeInTheDocument();
+    advanceCountdown();
+    vi.useRealTimers();
+    expect(screen.queryByTestId('reveal-countdown')).not.toBeInTheDocument();
     const results = screen.getByTestId('poll-results');
     expect(within(results).getByText('Spring')).toBeInTheDocument();
     expect(within(results).getByText(/67%/)).toBeInTheDocument();
     expect(within(results).getByText('Summer')).toBeInTheDocument();
     expect(within(results).getByText(/33%/)).toBeInTheDocument();
+    expect(pollResultRow(results, 'Spring')).toHaveAttribute('data-winner', 'true');
+    expect(within(results).getByText('Winner')).toBeInTheDocument();
+    expect(screen.getByTestId('reveal-confetti')).toBeInTheDocument();
     expect(screen.getByTestId('submission-count')).toHaveTextContent('3 votes in');
     expect(screen.queryAllByRole('button')).toHaveLength(0);
     expect(screen.queryAllByRole('radio')).toHaveLength(0);
@@ -403,6 +429,7 @@ describe('participant session screen', () => {
     expect(screen.queryByText('Favourite season?')).not.toBeInTheDocument();
     expect(screen.queryByText('Spring')).not.toBeInTheDocument();
     expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('reveal-confetti')).not.toBeInTheDocument();
     expect(screen.queryByTestId('submission-count')).not.toBeInTheDocument();
 
     // Paused (revision 8): banner appears, current block stays visible.
@@ -694,13 +721,29 @@ describe('participant session screen', () => {
 
     session.blocks[0].state = 'revealed';
     session.revision = 9;
+    vi.useFakeTimers();
     act(() => socket.emit(mockApi.publicState('s-poll')));
     expect(screen.getByText('Results are in')).toBeInTheDocument();
+    // Even a previous voter's live results are hidden during the countdown.
+    expect(screen.getByTestId('reveal-countdown-number')).toHaveTextContent('3');
+    expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
+    expect(screen.queryByText(/67%/)).not.toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(REVEAL_COUNTDOWN_STEP_MS));
+    expect(screen.getByTestId('reveal-countdown-number')).toHaveTextContent('2');
+    expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(REVEAL_COUNTDOWN_STEP_MS));
+    expect(screen.getByTestId('reveal-countdown-number')).toHaveTextContent('1');
+    expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(REVEAL_COUNTDOWN_STEP_MS));
+    vi.useRealTimers();
+    expect(screen.queryByTestId('reveal-countdown')).not.toBeInTheDocument();
     const results = screen.getByTestId('poll-results');
     expect(within(results).getByText('Results')).toBeInTheDocument();
     expect(within(results).getByRole('list', { name: 'Revealed results' })).toBeInTheDocument();
     expect(within(results).getByText(/67%/)).toBeInTheDocument();
     expect(within(results).getByText(/33%/)).toBeInTheDocument();
+    expect(pollResultRow(results, 'Spring')).toHaveAttribute('data-winner', 'true');
+    expect(screen.getByTestId('reveal-confetti')).toBeInTheDocument();
     expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Spring.');
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
@@ -782,9 +825,15 @@ describe('participant session screen', () => {
     const session = mockApi.sessions[0];
     session.blocks[0].state = 'revealed';
     session.revision = 6;
+    vi.useFakeTimers();
     act(() => socket.emit(mockApi.publicState('s-voted')));
+    expect(screen.getByTestId('reveal-countdown-number')).toHaveTextContent('3');
+    expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
+    advanceCountdown();
+    vi.useRealTimers();
     expect(screen.getByTestId('poll-results')).toHaveTextContent('Summer');
     expect(screen.getByRole('list', { name: 'Revealed results' })).toBeInTheDocument();
+    expect(screen.getByTestId('reveal-confetti')).toBeInTheDocument();
     expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Summer.');
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });

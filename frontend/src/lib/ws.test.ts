@@ -46,9 +46,9 @@ describe('revision-guarded WebSocket hook', () => {
     act(() => socket.emit({ label: 'missing revision' }));
 
     expect(onSnapshot.mock.calls).toEqual([
-      [{ revision: 5, label: 'five' }],
-      [{ revision: 5, label: 'five-again' }],
-      [{ revision: 6, label: 'six' }],
+      [{ revision: 5, label: 'five' }, { live: false }],
+      [{ revision: 5, label: 'five-again' }, { live: true }],
+      [{ revision: 6, label: 'six' }, { live: true }],
     ]);
   });
 
@@ -90,9 +90,12 @@ describe('revision-guarded WebSocket hook', () => {
     // Reconnect does not reset the revision guard: an older snapshot is still ignored.
     act(() => third.emit({ revision: 7, label: 'old' }));
     act(() => third.emit({ revision: 9, label: 'nine' }));
+    // The first accepted snapshot on the new connection is a catch-up sync, not a live push.
+    act(() => third.emit({ revision: 9, label: 'nine-again' }));
     expect(onSnapshot.mock.calls).toEqual([
-      [{ revision: 8, label: 'eight' }],
-      [{ revision: 9, label: 'nine' }],
+      [{ revision: 8, label: 'eight' }, { live: false }],
+      [{ revision: 9, label: 'nine' }, { live: false }],
+      [{ revision: 9, label: 'nine-again' }, { live: true }],
     ]);
 
     unmount();

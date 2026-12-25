@@ -436,30 +436,31 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   await expect(page.getByTestId('live-tally-count')).toHaveText('2 votes in');
   await expect(presentPage.getByTestId('submission-count')).toHaveText('2 votes in');
 
-  // Reveal: distribution bars appear on every public screen; voting stays closed.
+  // Reveal: Present has reduced motion, so it jumps straight to static final
+  // results (including the 50/50 tie highlight) with no countdown or confetti.
   await page.getByRole('button', { name: 'Reveal results' }).click();
   await expect(page.getByRole('button', { name: 'Reopen poll' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Reveal results' })).toHaveCount(0);
   await expect(
     page.getByText(/Results are revealed on participant and Present screens/),
   ).toBeVisible();
-  for (const view of [presentPage, phoneA, phoneB]) {
-    await expect(view.getByText('Results are in')).toBeVisible();
-    const results = view.getByTestId('poll-results');
-    await expect(results.getByRole('list', { name: 'Revealed results' })).toBeVisible();
-    await expect(results.getByRole('listitem').filter({ hasText: 'Option 1' })).toContainText(
-      '1 (50%)',
-    );
-    await expect(results.getByRole('listitem').filter({ hasText: 'Option 2' })).toContainText(
-      '1 (50%)',
-    );
-    await expect(view.getByTestId('submission-count')).toHaveText('2 votes in');
-    await expect(view.getByRole('button')).toHaveCount(0);
-    await expect(view.getByRole('radio')).toHaveCount(0);
+  await expect(presentPage.getByText('Results are in')).toBeVisible();
+  const presentResults = presentPage.getByTestId('poll-results');
+  await expect(presentResults.getByRole('list', { name: 'Revealed results' })).toBeVisible();
+  for (const option of ['Option 1', 'Option 2']) {
+    const row = presentResults.getByRole('listitem').filter({ hasText: option });
+    await expect(row).toContainText('1 (50%)');
+    await expect(row).toHaveAttribute('data-winner', 'true');
+    await expect(row.getByText('Tied winner')).toBeVisible();
   }
-  await expect(phoneA.getByTestId('vote-counted')).toContainText('You voted for Option 1.');
-  await expect(phoneB.getByTestId('vote-counted')).toContainText('You voted for Option 2.');
-  await expect(page.getByTestId('live-tally-count')).toHaveText('2 votes in');
+  await expect(presentResults.getByTestId('poll-tie')).toBeVisible();
+  await expect(presentPage.getByTestId('submission-count')).toHaveText('2 votes in');
+  await expect(presentPage.getByRole('button')).toHaveCount(0);
+  await expect(presentPage.getByRole('radio')).toHaveCount(0);
+  await expect(presentPage.getByTestId('reveal-countdown')).toHaveCount(0);
+  await expect(presentPage.getByTestId('reveal-confetti')).toHaveCount(0);
+  await expect(presentPage.locator('.poll-bar-fill-static')).toHaveCount(2);
+  await expect(presentPage.locator('.poll-bar-fill-race')).toHaveCount(0);
   const reducedBarStyles = await presentPage
     .locator('.poll-bar-fill')
     .first()
@@ -468,6 +469,56 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
       return { animationName: style.animationName, transitionProperty: style.transitionProperty };
     });
   expect(reducedBarStyles).toEqual({ animationName: 'none', transitionProperty: 'none' });
+
+  // Phones keep normal motion: 3-2-1 countdown first, with results hidden.
+  for (const phone of [phoneA, phoneB]) {
+    await expect(phone.getByTestId('reveal-countdown')).toBeVisible();
+    await expect(phone.getByTestId('reveal-countdown-number')).toHaveText(/^[321]$/);
+    await expect(phone.getByTestId('poll-results')).toHaveCount(0);
+    await expect(phone.getByTestId('poll-bars')).toHaveCount(0);
+    await expect(phone.getByText(/\(\d+%\)/)).toHaveCount(0);
+    await expect(phone.getByTestId('reveal-confetti')).toHaveCount(0);
+  }
+
+  // After the countdown the tied winner bars race up and confetti falls.
+  for (const phone of [phoneA, phoneB]) {
+    await expect(phone.getByTestId('reveal-countdown')).toHaveCount(0);
+    await expect(phone.getByText('Results are in')).toBeVisible();
+    const results = phone.getByTestId('poll-results');
+    await expect(results.getByRole('list', { name: 'Revealed results' })).toBeVisible();
+    for (const option of ['Option 1', 'Option 2']) {
+      const row = results.getByRole('listitem').filter({ hasText: option });
+      await expect(row).toContainText('1 (50%)');
+      await expect(row).toHaveAttribute('data-winner', 'true');
+      await expect(row.getByText('Tied winner')).toBeVisible();
+    }
+    await expect(results.getByTestId('poll-tie')).toBeVisible();
+    await expect(phone.getByTestId('submission-count')).toHaveText('2 votes in');
+    await expect(phone.getByRole('button')).toHaveCount(0);
+    await expect(phone.getByRole('radio')).toHaveCount(0);
+    await expect(phone.getByTestId('reveal-confetti')).toBeVisible();
+    await expect(phone.locator('.poll-bar-fill-race')).toHaveCount(2);
+    expect(
+      await phone
+        .locator('.poll-bar-fill')
+        .first()
+        .evaluate((element) => getComputedStyle(element).animationName),
+    ).toContain('poll-bar-race');
+  }
+  await expect(phoneA.getByTestId('vote-counted')).toContainText('You voted for Option 1.');
+  await expect(phoneB.getByTestId('vote-counted')).toContainText('You voted for Option 2.');
+  await expect(page.getByTestId('live-tally-count')).toHaveText('2 votes in');
+
+  // Refreshing a phone on the revealed poll shows final results immediately
+  // without replaying the countdown, race animation or confetti.
+  await phoneA.reload();
+  await expect(phoneA.getByTestId('poll-results')).toBeVisible();
+  await expect(phoneA.getByRole('list', { name: 'Revealed results' })).toBeVisible();
+  await expect(phoneA.getByTestId('vote-counted')).toContainText('You voted for Option 1.');
+  await expect(phoneA.getByTestId('reveal-countdown')).toHaveCount(0);
+  await expect(phoneA.getByTestId('reveal-confetti')).toHaveCount(0);
+  await expect(phoneA.locator('.poll-bar-fill-static')).toHaveCount(2);
+  await expect(phoneA.locator('.poll-bar-fill-race')).toHaveCount(0);
 
   // Advance to the content block: revealed results disappear everywhere with the poll.
   await page.getByRole('button', { name: 'Next block' }).click();

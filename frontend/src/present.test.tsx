@@ -2,6 +2,7 @@ import { act, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { clearCsrfTokenCache } from './lib/api';
+import { REVEAL_COUNTDOWN_STEP_MS } from './lib/pollReveal';
 import { MockApi, makeUser } from './test/mockApi';
 import { renderApp } from './test/renderApp';
 import { MockWebSocket } from './test/mockWebSocket';
@@ -9,6 +10,14 @@ import { MockWebSocket } from './test/mockWebSocket';
 function installGlobals(mockApi: MockApi): void {
   vi.stubGlobal('fetch', mockApi.fetch);
   vi.stubGlobal('WebSocket', MockWebSocket);
+}
+
+function pollResultRow(container: HTMLElement, option: string): HTMLElement {
+  const row = within(container).getByText(option).closest('li');
+  if (!row) {
+    throw new Error(`No poll result row for ${option}`);
+  }
+  return row;
 }
 
 describe('Present screen', () => {
@@ -254,9 +263,27 @@ describe('Present screen', () => {
       total: 3,
     });
     expect(revealed.submission_count).toBe(3);
-    act(() => socket.emit(revealed));
 
+    // Reveal countdown: no results, bars or confetti until 3-2-1 finishes.
+    vi.useFakeTimers();
+    act(() => socket.emit(revealed));
     expect(screen.getByText('Results are in')).toBeInTheDocument();
+    expect(screen.getByTestId('reveal-countdown')).toHaveTextContent('Results in');
+    expect(screen.getByTestId('reveal-countdown-number')).toHaveTextContent('3');
+    expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('poll-bars')).not.toBeInTheDocument();
+    expect(screen.queryByText(/67%/)).not.toBeInTheDocument();
+    expect(screen.queryByTestId('reveal-confetti')).not.toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(REVEAL_COUNTDOWN_STEP_MS));
+    expect(screen.getByTestId('reveal-countdown-number')).toHaveTextContent('2');
+    expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(REVEAL_COUNTDOWN_STEP_MS));
+    expect(screen.getByTestId('reveal-countdown-number')).toHaveTextContent('1');
+    expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
+    act(() => vi.advanceTimersByTime(REVEAL_COUNTDOWN_STEP_MS));
+    vi.useRealTimers();
+
+    expect(screen.queryByTestId('reveal-countdown')).not.toBeInTheDocument();
     const results = screen.getByTestId('poll-results');
     expect(within(results).getByText('Results')).toBeInTheDocument();
     expect(within(results).getByText('Spring')).toBeInTheDocument();
@@ -264,8 +291,16 @@ describe('Present screen', () => {
     expect(within(results).getByText('Summer')).toBeInTheDocument();
     expect(within(results).getByText(/33%/)).toBeInTheDocument();
     expect(within(results).getByRole('list', { name: 'Revealed results' })).toBeInTheDocument();
+    const springRow = pollResultRow(results, 'Spring');
+    expect(springRow).toHaveAttribute('data-winner', 'true');
+    expect(within(springRow).getByText('Winner')).toBeInTheDocument();
+    const summerRow = pollResultRow(results, 'Summer');
+    expect(summerRow).not.toHaveAttribute('data-winner');
+    expect(screen.getByTestId('reveal-confetti')).toBeInTheDocument();
     const fills = document.querySelectorAll<HTMLElement>('.poll-bar-fill');
     expect(fills).toHaveLength(2);
+    expect(fills[0]).toHaveClass('poll-bar-fill-race');
+    expect(fills[1]).toHaveClass('poll-bar-fill-race');
     expect(fills[0].style.transform).toContain('scaleX(0.67)');
     expect(fills[1].style.transform).toContain('scaleX(0.33)');
     expect(screen.getByTestId('submission-count')).toHaveTextContent('3 votes in');
@@ -294,6 +329,7 @@ describe('Present screen', () => {
     expect(screen.queryByText('Spring')).not.toBeInTheDocument();
     expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
     expect(screen.queryByTestId('poll-bars')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('reveal-confetti')).not.toBeInTheDocument();
     expect(screen.queryByTestId('submission-count')).not.toBeInTheDocument();
 
     // Even a late revealed snapshot is ignored after advancing.
@@ -303,13 +339,17 @@ describe('Present screen', () => {
       screen.getByRole('heading', { level: 2, name: 'Thanks for playing' }),
     ).toBeInTheDocument();
 
-    // Moving back to the revealed poll shows its results again while current.
+    // Moving back to the revealed poll shows its results again while current,
+    // without replaying the live reveal countdown or confetti.
     session.current_block_id = 'poll-1';
     session.blocks[1].state = 'closed';
     session.revision = 6;
     act(() => socket.emit(mockApi.publicState('p2')));
     expect(screen.getByTestId('poll-results')).toBeInTheDocument();
     expect(screen.getByText('Results are in')).toBeInTheDocument();
+    expect(screen.queryByTestId('reveal-countdown')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('reveal-confetti')).not.toBeInTheDocument();
+    expect(document.querySelectorAll('.poll-bar-fill-race')).toHaveLength(0);
     expect(screen.getByTestId('submission-count')).toHaveTextContent('3 votes in');
   });
 

@@ -34,10 +34,18 @@ export function parseRevisionedSnapshot<T extends RevisionedSnapshot>(data: unkn
   return parsed as T;
 }
 
+export interface SnapshotDelivery {
+  /**
+   * False for the first snapshot on each socket (initial sync or reconnect
+   * catch-up); true for later pushes received while that connection stays open.
+   */
+  live: boolean;
+}
+
 export interface UseRevisionedSocketOptions<T extends RevisionedSnapshot> {
   /** Same-origin path such as `/ws/v1/host/<id>`; null disables the socket. */
   path: string | null;
-  onSnapshot: (snapshot: T) => void;
+  onSnapshot: (snapshot: T, delivery: SnapshotDelivery) => void;
   enabled?: boolean;
   reconnectBaseMs?: number;
   reconnectMaxMs?: number;
@@ -97,6 +105,7 @@ export function useRevisionedSocket<T extends RevisionedSnapshot>(
       }
       const current = new WebSocket(websocketUrl(socketPath));
       socket = current;
+      let firstAcceptedOnConnection = true;
 
       current.onopen = () => {
         if (disposed || socket !== current) {
@@ -118,7 +127,9 @@ export function useRevisionedSocket<T extends RevisionedSnapshot>(
           return;
         }
         highestRevision = snapshot.revision;
-        onSnapshotRef.current(snapshot);
+        const live = !firstAcceptedOnConnection;
+        firstAcceptedOnConnection = false;
+        onSnapshotRef.current(snapshot, { live });
       };
 
       current.onerror = () => {
