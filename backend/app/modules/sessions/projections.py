@@ -138,8 +138,15 @@ def _public_current_block(
     block: Any,
     *,
     tally: Any | None,
+    show_results: bool = False,
 ) -> tuple[dict[str, Any], int | None, dict[str, Any] | None]:
-    """Return ``(current_block, submission_count, distribution)`` for one block."""
+    """Return ``(current_block, submission_count, distribution)`` for one block.
+
+    ``show_results`` is true only for a participant-specific snapshot whose
+    viewer has already submitted their own response for this poll. Shared
+    public snapshots and Present never pass it, so they only see results when
+    the poll state is ``revealed``.
+    """
     block_type = str(block["type"])
     block_state = str(block["state"])
     config = _config(block)
@@ -169,10 +176,10 @@ def _public_current_block(
         return base, None, None
 
     base["config"] = config
-    if block_state == "revealed":
+    if block_state == "revealed" or show_results:
         distribution = {"counts": counts, "total": total}
         return base, total, distribution
-    # open / closed
+    # open / closed for a non-voter or Present
     return base, total, None
 
 
@@ -184,11 +191,13 @@ def build_public_state(
     tallies: Mapping[str, Any] | None = None,
     own_submission: Any | None = None,
 ) -> dict[str, Any]:
-    """Build the shared public projection.
+    """Build the public projection.
 
     Only the current block's public fields are included. Non-current pending
     blocks are absent; unrevealed tallies (and any roster/other participants)
-    never appear here.
+    never appear in the shared snapshot (``own_submission=None``). A
+    participant-specific caller passes that viewer's ``own_submission``, which
+    enables live distribution for a voter even before the host reveals.
     """
     current_block_id = (
         None if session_row["current_block_id"] is None else str(session_row["current_block_id"])
@@ -206,7 +215,9 @@ def build_public_state(
     if current_row is not None:
         tally_source: Mapping[str, Any] = tallies or {}
         current_block, submission_count, distribution = _public_current_block(
-            current_row, tally=tally_source.get(str(current_row["block_id"]))
+            current_row,
+            tally=tally_source.get(str(current_row["block_id"])),
+            show_results=own_submission is not None,
         )
 
     join_code = str(session_row["join_code"])
@@ -223,6 +234,44 @@ def build_public_state(
         "distribution": distribution,
         "own_submission": own_submission,
     }
+
+
+def with_participant_submission(
+    public_state: Mapping[str, Any],
+    host_state: Mapping[str, Any],
+    own_submission: Any | None,
+) -> dict[str, Any]:
+    """Overlay one participant's own submission and, if they voted, live results.
+
+    Applied only to an identified participant's snapshot. Non-voters, Present
+    sockets and the shared public broadcast keep the shared projection, which
+    never carries an unrevealed distribution.
+    """
+    merged = dict(public_state)
+    merged["own_submission"] = own_submission
+    if own_submission is None or merged.get("distribution") is not None:
+        return merged
+    current = merged.get("current_block")
+    if not isinstance(current, Mapping) or current.get("type") != "poll":
+        return merged
+    if current.get("state") == "pending":
+        return merged
+    poll_stats = host_state.get("poll_stats")
+    stats = (
+        poll_stats.get(str(merged.get("current_block_id")))
+        if isinstance(poll_stats, Mapping)
+        else None
+    )
+    tally = stats.get("tally") if isinstance(stats, Mapping) else None
+    if not isinstance(tally, Mapping):
+        return merged
+    raw_counts = tally.get("counts")
+    total = tally.get("total")
+    if not isinstance(raw_counts, Mapping) or not isinstance(total, int):
+        return merged
+    counts = {str(option): int(value) for option, value in raw_counts.items()}
+    merged["distribution"] = {"counts": counts, "total": total}
+    return merged
 
 
 def build_session_summary(session_row: Any, *, public_app_url: str) -> dict[str, Any]:

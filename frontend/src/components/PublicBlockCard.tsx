@@ -117,8 +117,9 @@ export function PublicBlockCard({
     ? block.config.options.filter((option): option is string => typeof option === 'string')
     : [];
   const pending = block.state === 'pending';
+  const revealed = block.state === 'revealed';
   const distribution =
-    block.state === 'revealed' && state.distribution !== null && state.current_block_id === block.id
+    !pending && state.distribution !== null && state.current_block_id === block.id
       ? state.distribution
       : null;
   const submissionCount =
@@ -237,7 +238,7 @@ export function PublicBlockCard({
                     : 'font-display text-lg font-bold'
                 }
               >
-                Results
+                {revealed ? 'Results' : 'Live results'}
               </h3>
               <div className="mt-4">
                 <PollBars
@@ -245,7 +246,7 @@ export function PublicBlockCard({
                   counts={distribution.counts}
                   total={distribution.total}
                   size={present ? 'large' : 'compact'}
-                  ariaLabel="Revealed results"
+                  ariaLabel={revealed ? 'Revealed results' : 'Live results'}
                 />
               </div>
             </section>

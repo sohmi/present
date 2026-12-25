@@ -553,7 +553,7 @@ describe('participant session screen', () => {
     expect(MockWebSocket.instances).toHaveLength(0);
   });
 
-  it('submits one vote, retries a dropped request with the same idempotency key, and keeps tallies hidden until reveal', async () => {
+  it('submits one vote, retries with the same key, and shows live results only after voting', async () => {
     const user = userEvent.setup();
     const mockApi = new MockApi({
       sessions: [
@@ -644,15 +644,19 @@ describe('participant session screen', () => {
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
     expect(screen.getByRole('list', { name: 'Poll options' })).toBeInTheDocument();
+    const liveResults = await screen.findByTestId('poll-results');
+    expect(within(liveResults).getByText('Live results')).toBeInTheDocument();
+    expect(within(liveResults).getByRole('list', { name: 'Live results' })).toBeInTheDocument();
+    expect(within(liveResults).getByText(/67%/)).toBeInTheDocument();
+    expect(within(liveResults).getByText(/33%/)).toBeInTheDocument();
 
     const session = mockApi.sessions[0];
     expect(session.responses).toHaveLength(1);
-    // The accepted vote bumps the tally; live snapshots stay tally-free until reveal.
+    // The accepted vote unlocks live results for the voter before reveal.
     act(() => socket.emit(mockApi.publicState('s-poll')));
     expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Spring.');
     expect(screen.getByTestId('submission-count')).toHaveTextContent('3 votes in');
-    expect(screen.queryByTestId('poll-bars')).not.toBeInTheDocument();
-    expect(screen.queryByText(/67%/)).not.toBeInTheDocument();
+    expect(within(screen.getByTestId('poll-results')).getByText(/67%/)).toBeInTheDocument();
 
     session.blocks[0].state = 'closed';
     session.revision = 7;
@@ -661,9 +665,9 @@ describe('participant session screen', () => {
     expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Spring.');
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
+    expect(screen.getByTestId('poll-results')).toHaveTextContent('Live results');
 
-    // Reopening keeps the existing vote and still blocks a second one.
+    // Reopening keeps the existing vote, still blocks a second one and keeps live results.
     session.blocks[0].state = 'open';
     session.revision = 8;
     act(() => socket.emit(mockApi.publicState('s-poll')));
@@ -671,6 +675,7 @@ describe('participant session screen', () => {
     expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Spring.');
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(screen.getByTestId('poll-results')).toHaveTextContent('Live results');
     expect(voteRequests(mockApi)).toHaveLength(1);
     expect(session.responses).toHaveLength(1);
 
@@ -679,6 +684,8 @@ describe('participant session screen', () => {
     act(() => socket.emit(mockApi.publicState('s-poll')));
     expect(screen.getByText('Results are in')).toBeInTheDocument();
     const results = screen.getByTestId('poll-results');
+    expect(within(results).getByText('Results')).toBeInTheDocument();
+    expect(within(results).getByRole('list', { name: 'Revealed results' })).toBeInTheDocument();
     expect(within(results).getByText(/67%/)).toBeInTheDocument();
     expect(within(results).getByText(/33%/)).toBeInTheDocument();
     expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Spring.');
@@ -698,7 +705,7 @@ describe('participant session screen', () => {
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });
 
-  it('restores an already-counted vote from /participant/me without showing tallies', async () => {
+  it('restores an already-counted vote and live results from /participant/me', async () => {
     const mockApi = new MockApi({
       sessions: [
         {
@@ -741,9 +748,10 @@ describe('participant session screen', () => {
     expect(screen.getByRole('list', { name: 'Poll options' })).toBeInTheDocument();
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('poll-bars')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
-    expect(screen.queryByText(/100%/)).not.toBeInTheDocument();
+    const results = await screen.findByTestId('poll-results');
+    expect(within(results).getByText('Live results')).toBeInTheDocument();
+    expect(within(results).getByText('Summer')).toBeInTheDocument();
+    expect(within(results).getByText(/100%/)).toBeInTheDocument();
     expect(voteRequests(mockApi)).toHaveLength(0);
 
     await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
@@ -752,12 +760,14 @@ describe('participant session screen', () => {
     act(() => socket.emit(mockApi.publicState('s-voted')));
     expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Summer.');
     expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(screen.getByTestId('poll-results')).toHaveTextContent('Live results');
 
     const session = mockApi.sessions[0];
     session.blocks[0].state = 'revealed';
     session.revision = 6;
     act(() => socket.emit(mockApi.publicState('s-voted')));
     expect(screen.getByTestId('poll-results')).toHaveTextContent('Summer');
+    expect(screen.getByRole('list', { name: 'Revealed results' })).toBeInTheDocument();
     expect(screen.getByTestId('vote-counted')).toHaveTextContent('You voted for Summer.');
     expect(screen.queryByRole('button')).not.toBeInTheDocument();
   });

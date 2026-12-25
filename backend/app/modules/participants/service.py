@@ -23,6 +23,7 @@ from app.core.errors import AppError
 from app.core.security import generate_opaque_token, hash_token
 from app.core.time import to_iso, utc_now, utc_now_iso
 from app.db import read_tx, write_tx
+from app.modules.sessions.projections import with_participant_submission
 from app.modules.sessions.snapshots import build_payloads, build_public_for_participant
 from app.schema import participants, sessions
 
@@ -208,8 +209,9 @@ async def join(
                 public_app_url=public_app_url,
             )
             participant_id = str(participant_row["id"])
-            participant_view = dict(public_state)
-            participant_view["own_submission"] = own_submissions.get(participant_id)
+            participant_view = with_participant_submission(
+                public_state, host_state, own_submissions.get(participant_id)
+            )
             return JoinResult(
                 participant=_participant_public(participant_row),
                 state=participant_view,

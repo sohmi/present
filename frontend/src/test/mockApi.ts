@@ -581,7 +581,8 @@ export class MockApi {
           config: this.clone(current.config),
         };
         submissionCount = total;
-        if (current.state === 'revealed') {
+        // Voters see live results; non-voters and Present only see results when revealed.
+        if (current.state === 'revealed' || ownSubmission !== null) {
           distribution = { counts, total };
         }
       }

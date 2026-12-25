@@ -356,7 +356,10 @@ async def test_reopen_blocks_existing_voters_allows_new_voters_and_tallies(
         "created_at": accepted_a.json()["created_at"],
     }
     assert me_a["submission_count"] == 1
-    assert me_a["distribution"] is None
+    assert me_a["distribution"] == {
+        "counts": {"Coral": 1, "Green": 0, "Blue": 0},
+        "total": 1,
+    }
     me_b = (await b.get("/api/v1/participant/me")).json()["state"]
     assert me_b["own_submission"] is None
     assert me_b["submission_count"] == 1
@@ -366,7 +369,10 @@ async def test_reopen_blocks_existing_voters_allows_new_voters_and_tallies(
     closed_me = (await a.get("/api/v1/participant/me")).json()["state"]
     assert closed_me["current_block"]["state"] == "closed"
     assert closed_me["submission_count"] == 1
-    assert closed_me["distribution"] is None
+    assert closed_me["distribution"] == me_a["distribution"]
+    closed_b = (await b.get("/api/v1/participant/me")).json()["state"]
+    assert closed_b["own_submission"] is None
+    assert closed_b["distribution"] is None
 
     await _control(client, session_id, "open")  # reopen; existing votes kept
     blocked_a = assert_error(
@@ -391,18 +397,24 @@ async def test_reopen_blocks_existing_voters_allows_new_voters_and_tallies(
     }
     me_a = (await a.get("/api/v1/participant/me")).json()["state"]
     me_b = (await b.get("/api/v1/participant/me")).json()["state"]
-    assert me_a["own_submission"]["answer"] == "Coral"
-    assert me_b["own_submission"]["answer"] == "Green"
-    assert me_a["submission_count"] == 2
-    assert me_a["distribution"] is None
-
-    await _control(client, session_id, "reveal")
-    revealed_a = (await a.get("/api/v1/participant/me")).json()["state"]
-    revealed_b = (await b.get("/api/v1/participant/me")).json()["state"]
     expected_distribution = {
         "counts": {"Coral": 1, "Green": 1, "Blue": 0},
         "total": 2,
     }
+    assert me_a["own_submission"]["answer"] == "Coral"
+    assert me_b["own_submission"]["answer"] == "Green"
+    assert me_a["submission_count"] == 2
+    assert me_a["distribution"] == expected_distribution
+    assert me_b["distribution"] == expected_distribution
+
+    # Rejoining after voting restores the voter's live results before reveal.
+    rejoin_a = await _join(a, session["join_code"], "Ignored")
+    assert rejoin_a["participant"]["display_name"] == "Ada"
+    assert rejoin_a["state"]["distribution"] == expected_distribution
+
+    await _control(client, session_id, "reveal")
+    revealed_a = (await a.get("/api/v1/participant/me")).json()["state"]
+    revealed_b = (await b.get("/api/v1/participant/me")).json()["state"]
     assert revealed_a["distribution"] == expected_distribution
     assert revealed_b["distribution"] == expected_distribution
     assert revealed_a["submission_count"] == 2
@@ -497,10 +509,14 @@ async def test_vote_broadcasts_host_tally_and_isolates_own_submissions(
         a_snapshot, _ = await recv_until(a_ws, lambda snap: snap["revision"] == first_revision)
         assert a_snapshot["own_submission"]["answer"] == "Coral"
         assert a_snapshot["submission_count"] == 1
-        assert a_snapshot["distribution"] is None
+        assert a_snapshot["distribution"] == {
+            "counts": {"Coral": 1, "Green": 0, "Blue": 0},
+            "total": 1,
+        }
         b_snapshot, _ = await recv_until(b_ws, lambda snap: snap["revision"] == first_revision)
         assert b_snapshot["own_submission"] is None
         assert b_snapshot["submission_count"] == 1
+        assert b_snapshot["distribution"] is None
         present_snapshot, _ = await recv_until(
             present_ws, lambda snap: snap["revision"] == first_revision
         )
@@ -524,16 +540,35 @@ async def test_vote_broadcasts_host_tally_and_isolates_own_submissions(
             "Blue": 0,
         }
         a_snapshot, _ = await recv_until(a_ws, lambda snap: snap["revision"] == second_revision)
-        # A keeps their own submission when B votes.
+        # A keeps their own submission and sees live results update when B votes.
         assert a_snapshot["own_submission"]["answer"] == "Coral"
+        assert a_snapshot["distribution"] == {
+            "counts": {"Coral": 1, "Green": 1, "Blue": 0},
+            "total": 2,
+        }
         b_snapshot, _ = await recv_until(b_ws, lambda snap: snap["revision"] == second_revision)
         assert b_snapshot["own_submission"]["answer"] == "Green"
+        assert b_snapshot["distribution"] == a_snapshot["distribution"]
         present_snapshot, _ = await recv_until(
             present_ws, lambda snap: snap["revision"] == second_revision
         )
         assert present_snapshot["own_submission"] is None
         assert present_snapshot["submission_count"] == 2
         assert present_snapshot["distribution"] is None
+
+        # Reconnecting before reveal restores the voter's own vote and live results.
+        pre_reveal = await open_ws(
+            live_server,
+            f"/ws/v1/public/{session_id}",
+            cookies=client_cookies(a, "iep_participant"),
+        )
+        try:
+            initial = await recv_json(pre_reveal)
+            assert initial["revision"] == second_revision
+            assert initial["own_submission"]["answer"] == "Coral"
+            assert initial["distribution"] == a_snapshot["distribution"]
+        finally:
+            await pre_reveal.close()
 
         await _control(client, session_id, "reveal")
         reveal_revision = await _revision(app, session_id)
@@ -646,8 +681,8 @@ async def test_fifty_simultaneous_votes_are_counted_exactly_once(
         "submission_count": count,
         "tally": {"counts": expected_counts, "total": count},
     }
-    # Public state before reveal shows only the count, never the distribution.
+    # A voter sees live results before reveal (non-voter/Present privacy is covered in broadcasts).
     me = (await participants[0].get("/api/v1/participant/me")).json()["state"]
     assert me["submission_count"] == count
-    assert me["distribution"] is None
+    assert me["distribution"] == {"counts": expected_counts, "total": count}
     assert me["own_submission"]["answer"] == answers[0]

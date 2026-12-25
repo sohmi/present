@@ -275,7 +275,8 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   expect(voteA.block_id).not.toBe('');
   expect(phoneAVoteBodies[1]).toEqual(voteA);
 
-  // Host live tally updates over WebSocket; public screens still show no distribution.
+  // Host live tally updates over WebSocket; Asha sees live results after voting,
+  // while Present and non-voter Ben still receive no distribution before reveal.
   await expect(page.getByTestId('live-tally-count')).toHaveText('1 vote in');
   const liveTally = page.getByTestId('live-tally');
   await expect(liveTally.getByRole('listitem').filter({ hasText: 'Option 1' })).toContainText(
@@ -285,13 +286,26 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
     '0 (0%)',
   );
   await expect(page.getByTestId(`poll-tally-${voteA.block_id}`)).toContainText('1 vote in');
-  for (const view of [presentPage, phoneA, phoneB]) {
+  for (const view of [presentPage, phoneB]) {
     await expect(view.getByTestId('submission-count')).toHaveText('1 vote in');
     await expect(view.getByTestId('poll-results')).toHaveCount(0);
     await expect(view.getByTestId('poll-bars')).toHaveCount(0);
     await expect(view.getByText(/\(\d+%\)/)).toHaveCount(0);
   }
   await expect(phoneA.getByTestId('vote-counted')).toContainText('You voted for Option 1.');
+  await expect(phoneA.getByTestId('submission-count')).toHaveText('1 vote in');
+  const ashaLiveResults = phoneA.getByTestId('poll-results');
+  await expect(ashaLiveResults).toContainText('Live results');
+  await expect(
+    ashaLiveResults.getByRole('list', { name: 'Live results' }).getByRole('listitem').filter({
+      hasText: 'Option 1',
+    }),
+  ).toContainText('1 (100%)');
+  await expect(
+    ashaLiveResults.getByRole('list', { name: 'Live results' }).getByRole('listitem').filter({
+      hasText: 'Option 2',
+    }),
+  ).toContainText('0 (0%)');
   await expect(phoneB.getByRole('radio', { name: 'Option 2' })).toBeVisible();
 
   // Close the poll before Ben votes: voting disappears and the server rejects a closed-vote attempt.
@@ -304,6 +318,7 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   await expect(phoneB.getByTestId('poll-results')).toHaveCount(0);
   await expect(phoneA.getByText('Voting is closed')).toBeVisible();
   await expect(phoneA.getByTestId('vote-counted')).toContainText('You voted for Option 1.');
+  await expect(phoneA.getByTestId('poll-results')).toContainText('Live results');
   await expect(presentPage.getByText('Voting is closed')).toBeVisible();
   await expect(presentPage.getByTestId('poll-results')).toHaveCount(0);
   const closedAttempt = await submitVoteViaApi(phoneBContext.request, {
@@ -340,7 +355,8 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   const voteB = phoneBVoteBodies[0];
   expect(voteB.answer).toBe('Option 2');
 
-  // Host live tally shows two votes split 50/50; public screens stay tally-free.
+  // Host live tally shows two votes split 50/50; both voters see live results,
+  // while Present still stays tally-free before reveal.
   await expect(page.getByTestId('live-tally-count')).toHaveText('2 votes in');
   await expect(liveTally.getByRole('listitem').filter({ hasText: 'Option 1' })).toContainText(
     '1 (50%)',
@@ -349,13 +365,27 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
     '1 (50%)',
   );
   await expect(page.getByTestId(`poll-tally-${voteA.block_id}`)).toContainText('2 votes in');
-  for (const view of [presentPage, phoneA, phoneB]) {
+  for (const view of [phoneA, phoneB]) {
     await expect(view.getByTestId('submission-count')).toHaveText('2 votes in');
-    await expect(view.getByTestId('poll-results')).toHaveCount(0);
-    await expect(view.getByTestId('poll-bars')).toHaveCount(0);
+    const results = view.getByTestId('poll-results');
+    await expect(results).toContainText('Live results');
+    await expect(
+      results.getByRole('list', { name: 'Live results' }).getByRole('listitem').filter({
+        hasText: 'Option 1',
+      }),
+    ).toContainText('1 (50%)');
+    await expect(
+      results.getByRole('list', { name: 'Live results' }).getByRole('listitem').filter({
+        hasText: 'Option 2',
+      }),
+    ).toContainText('1 (50%)');
     await expect(view.getByText('Results are in')).toHaveCount(0);
-    await expect(view.getByText(/\(\d+%\)/)).toHaveCount(0);
   }
+  await expect(presentPage.getByTestId('submission-count')).toHaveText('2 votes in');
+  await expect(presentPage.getByTestId('poll-results')).toHaveCount(0);
+  await expect(presentPage.getByTestId('poll-bars')).toHaveCount(0);
+  await expect(presentPage.getByText('Results are in')).toHaveCount(0);
+  await expect(presentPage.getByText(/\(\d+%\)/)).toHaveCount(0);
 
   // Idempotent replay returns the stored vote (200), key reuse and a duplicate answer are rejected (409).
   const replay = await submitVoteViaApi(phoneBContext.request, voteB);

@@ -17,7 +17,7 @@ from typing import Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from app.modules.sessions.projections import with_presence
+from app.modules.sessions.projections import with_participant_submission, with_presence
 
 logger = logging.getLogger(__name__)
 
@@ -211,9 +211,9 @@ class RealtimeHub:
                 and own_submissions is not None
                 and conn.participant_id in own_submissions
             ):
-                merged = dict(public_state)
-                merged["own_submission"] = own_submissions[conn.participant_id]
-                payload = merged
+                payload = with_participant_submission(
+                    public_state, host_state, own_submissions[conn.participant_id]
+                )
             conn.offer(payload)
 
     async def refresh_host_presence(self, session_id: str) -> None:

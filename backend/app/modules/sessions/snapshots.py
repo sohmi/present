@@ -103,10 +103,11 @@ async def build_payloads(
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, dict[str, Any]]]:
     """Build ``(host_state, shared_public_state, own_submissions)`` in one snapshot.
 
-    ``shared_public_state`` intentionally carries ``own_submission: None``; the
-    realtime hub merges each identified participant's entry from
-    ``own_submissions`` per connection so one voter's answer never leaks to
-    another participant's snapshot.
+    ``shared_public_state`` intentionally carries ``own_submission: None`` and no
+    unrevealed distribution; the realtime hub overlays each identified
+    participant's entry from ``own_submissions`` (plus live results for voters)
+    per connection so one voter's answer or unrevealed tally never leaks to
+    another participant's or Present's snapshot.
     """
     session_id = str(session_row["id"])
     block_rows = await load_blocks(conn, session_id)
@@ -136,7 +137,7 @@ async def build_public_for_participant(
     *,
     public_app_url: str,
 ) -> dict[str, Any]:
-    """Build the public projection with one participant's own submission."""
+    """Build the public projection for one participant (own vote + live results if voted)."""
     session_id = str(session_row["id"])
     block_rows = await load_blocks(conn, session_id)
     tallies = await load_tallies(conn, session_id)

@@ -196,7 +196,8 @@ async def test_votes_tallies_and_own_submission_survive_real_server_restart(
         }
         assert b_before["state"]["own_submission"]["answer"] == "Green"
         assert a_before["state"]["submission_count"] == 2
-        assert a_before["state"]["distribution"] is None
+        assert a_before["state"]["distribution"] == expected_tally["tally"]
+        assert b_before["state"]["distribution"] == expected_tally["tally"]
 
         # Stop the real server process and start a brand-new process on the same DB.
         await _stop_server(first)
@@ -218,7 +219,8 @@ async def test_votes_tallies_and_own_submission_survive_real_server_restart(
         assert a_after["state"]["own_submission"]["answer"] == "Coral"
         assert b_after["state"]["own_submission"]["answer"] == "Green"
         assert a_after["state"]["submission_count"] == 2
-        assert a_after["state"]["distribution"] is None
+        assert a_after["state"]["distribution"] == expected_tally["tally"]
+        assert b_after["state"]["distribution"] == expected_tally["tally"]
 
         # Stored idempotency record and one-vote-per-participant also survive.
         replay_a = await post_json(
@@ -250,7 +252,7 @@ async def test_votes_tallies_and_own_submission_survive_real_server_restart(
             assert initial["revision"] == host_after["revision"]
             assert initial["own_submission"]["answer"] == "Coral"
             assert initial["submission_count"] == 2
-            assert initial["distribution"] is None
+            assert initial["distribution"] == expected_tally["tally"]
         finally:
             await ws.close()
     finally:

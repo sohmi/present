@@ -181,21 +181,35 @@ def test_public_revealed_poll_has_distribution_and_it_disappears_after_advance()
     assert "Red" not in str(advanced)
 
 
-def test_public_own_submission_passthrough() -> None:
-    opened = block_row(
-        "poll-1",
-        "poll",
-        1,
-        "open",
-        {"question": "Pick one", "options": ["Red", "Blue"]},
-    )
-    state = build_public_state(
-        session_row(current_block_id="poll-1"),
-        [opened],
-        public_app_url=PUBLIC_URL,
-        own_submission={"answer": "Red"},
-    )
-    assert state["own_submission"] == {"answer": "Red"}
+def test_public_live_results_only_for_voter_snapshot() -> None:
+    tallies = {"poll-1": {"submission_count": 3, "counts": {"Red": 2, "Blue": 1}}}
+    expected = {"counts": {"Red": 2, "Blue": 1}, "total": 3}
+    for state_name in ("open", "closed"):
+        poll = block_row(
+            "poll-1",
+            "poll",
+            1,
+            state_name,
+            {"question": "Pick one", "options": ["Red", "Blue"]},
+        )
+        shared = build_public_state(
+            session_row(current_block_id="poll-1"),
+            [poll],
+            public_app_url=PUBLIC_URL,
+            tallies=tallies,
+        )
+        assert shared["own_submission"] is None
+        assert shared["distribution"] is None
+
+        voter = build_public_state(
+            session_row(current_block_id="poll-1"),
+            [poll],
+            public_app_url=PUBLIC_URL,
+            tallies=tallies,
+            own_submission={"answer": "Red"},
+        )
+        assert voter["own_submission"] == {"answer": "Red"}
+        assert voter["distribution"] == expected
 
 
 def test_host_projection_shows_all_blocks_roster_presence_and_tallies_at_any_state() -> None:

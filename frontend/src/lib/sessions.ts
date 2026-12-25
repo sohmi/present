@@ -102,6 +102,8 @@ export function useSubmitResponse() {
           },
         };
       });
+      // The accepted vote unlocks live results for this participant.
+      void queryClient.invalidateQueries({ queryKey: participantMeKey, exact: true });
     },
   });
 }
