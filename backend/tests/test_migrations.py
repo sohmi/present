@@ -14,11 +14,13 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 M1_REVISION = "0002_m1_auth_experiences"
 M2_REVISION = "0003_m2_editor_publish"
 M3_REVISION = "0004_m3_sessions"
-EXPECTED_HEAD = "0005_m4_responses"
+M4_REVISION = "0005_m4_responses"
+EXPECTED_HEAD = "0006_emoji_battle"
 M1_TABLES = {"users", "user_sessions", "experiences"}
 M2_TABLES = {"experience_blocks"}
 M3_TABLES = {"sessions", "session_blocks", "participants"}
 M4_TABLES = {"responses"}
+EMOJI_BATTLE_TABLES = {"emoji_battle_rounds", "emoji_battle_participants"}
 
 
 def _tables(conn: sqlite3.Connection) -> set[str]:
@@ -46,7 +48,14 @@ def test_alembic_upgrade_head_and_downgrade_base(
         assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
             (EXPECTED_HEAD,)
         ]
-        assert _tables(conn) >= M1_TABLES | M2_TABLES | M3_TABLES | M4_TABLES | {"alembic_version"}
+        assert _tables(conn) >= (
+            M1_TABLES
+            | M2_TABLES
+            | M3_TABLES
+            | M4_TABLES
+            | EMOJI_BATTLE_TABLES
+            | {"alembic_version"}
+        )
         indexes = _indexes(conn)
         assert "ix_user_sessions_user_id" in indexes
         assert "ix_experiences_owner_active" in indexes
@@ -138,6 +147,31 @@ def test_alembic_upgrade_head_and_downgrade_base(
             for row in responses_fk
         ), responses_fk
 
+        # Post-M4 emoji_battle constraints: extended type/state checks, one round
+        # row per battle block and one locked side/total row per participant.
+        experience_blocks_sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+            ("experience_blocks",),
+        ).fetchone()[0]
+        assert "emoji_battle" in experience_blocks_sql
+        assert "emoji_battle" in session_blocks_sql
+        for state in ("ready", "active", "finalized"):
+            assert state in session_blocks_sql
+        rounds_sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+            ("emoji_battle_rounds",),
+        ).fetchone()[0]
+        assert "fk_emoji_battle_rounds_session_block" in rounds_sql
+        assert "ck_emoji_battle_rounds_winner_side" in rounds_sql
+        battle_participants_sql = conn.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = ?",
+            ("emoji_battle_participants",),
+        ).fetchone()[0]
+        assert "fk_emoji_battle_participants_session_block" in battle_participants_sql
+        assert "fk_emoji_battle_participants_participant" in battle_participants_sql
+        assert "ck_emoji_battle_participants_side" in battle_participants_sql
+        assert "ck_emoji_battle_participants_total" in battle_participants_sql
+
     # Downgrading M4 drops only the responses table.
     command.downgrade(config, M3_REVISION)
     with sqlite3.connect(db_path) as conn:
@@ -145,7 +179,7 @@ def test_alembic_upgrade_head_and_downgrade_base(
             (M3_REVISION,)
         ]
         tables = _tables(conn)
-        assert tables.isdisjoint(M4_TABLES)
+        assert tables.isdisjoint(M4_TABLES | EMOJI_BATTLE_TABLES)
         assert tables >= M1_TABLES | M2_TABLES | M3_TABLES
         assert "ix_responses_session_block" not in _indexes(conn)
 
@@ -260,7 +294,14 @@ def test_upgrade_from_m1_preserves_existing_data(
         assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
             (EXPECTED_HEAD,)
         ]
-        assert _tables(conn) >= M1_TABLES | M2_TABLES | M3_TABLES | M4_TABLES | {"alembic_version"}
+        assert _tables(conn) >= (
+            M1_TABLES
+            | M2_TABLES
+            | M3_TABLES
+            | M4_TABLES
+            | EMOJI_BATTLE_TABLES
+            | {"alembic_version"}
+        )
         after = {
             table: conn.execute(f"SELECT * FROM {table} ORDER BY id").fetchall()
             for table in sorted(M1_TABLES)
@@ -533,3 +574,214 @@ def test_upgrade_from_m3_preserves_session_data(
             for table in tracked_tables
         }
         assert downgraded == before
+
+
+def test_upgrade_from_m4_preserves_responses_and_adds_battle_tables(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    db_path = tmp_path / "m4-to-battle.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite+aiosqlite:///{db_path.as_posix()}")
+    config = Config(str(BACKEND_DIR / "alembic.ini"))
+
+    command.upgrade(config, M4_REVISION)
+
+    host_id = "11111111-1111-1111-1111-111111111111"
+    host_session_id = "22222222-2222-2222-2222-222222222222"
+    experience_id = "33333333-3333-3333-3333-333333333333"
+    experience_block_id = "44444444-4444-4444-4444-444444444444"
+    session_id = "55555555-5555-5555-5555-555555555555"
+    poll_block_id = "66666666-6666-6666-6666-666666666666"
+    participant_id = "77777777-7777-7777-7777-777777777777"
+    response_id = "88888888-8888-8888-8888-888888888888"
+    created_at = "2026-12-24T10:00:00.000000Z"
+    expires_at = "2027-01-23T10:00:00.000000Z"
+    poll_config = {"question": "Ready?", "options": ["Yes", "No"]}
+
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        conn.execute(
+            "INSERT INTO users (id, email, password_hash, display_name, created_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (host_id, "m4-host@example.com", "$argon2id$legacy", "M4 Host", created_at),
+        )
+        conn.execute(
+            "INSERT INTO user_sessions "
+            "(id, user_id, token_hash, expires_at, created_at, last_seen_at) "
+            "VALUES (?, ?, ?, ?, ?, ?)",
+            (host_session_id, host_id, "2" * 64, expires_at, created_at, created_at),
+        )
+        conn.execute(
+            "INSERT INTO experiences "
+            "(id, owner_id, title, description, draft_version, published_snapshot, "
+            "published_revision, published_at, deleted_at, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                experience_id,
+                host_id,
+                "Legacy M4 Experience",
+                "M4 responses must survive the battle migration",
+                2,
+                None,
+                1,
+                created_at,
+                None,
+                created_at,
+                created_at,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO experience_blocks "
+            "(id, experience_id, position, type, config, created_at, updated_at) "
+            "VALUES (?, ?, 0, 'poll', ?, ?, ?)",
+            (experience_block_id, experience_id, json.dumps(poll_config), created_at, created_at),
+        )
+        conn.execute(
+            "INSERT INTO sessions "
+            "(id, experience_id, host_id, experience_title, published_revision, "
+            "status, join_code, current_block_id, revision, created_at, started_at, ended_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                session_id,
+                experience_id,
+                host_id,
+                "Legacy M4 Session",
+                1,
+                "live",
+                "M4KEEP",
+                poll_block_id,
+                7,
+                created_at,
+                created_at,
+                None,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO session_blocks "
+            "(session_id, block_id, position, type, config, state) "
+            "VALUES (?, ?, 0, 'poll', ?, 'open')",
+            (session_id, poll_block_id, json.dumps(poll_config)),
+        )
+        conn.execute(
+            "INSERT INTO participants "
+            "(id, session_id, display_name, display_name_normalized, token_hash, "
+            "joined_at, last_seen_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (participant_id, session_id, "Ada", "ada", "d" * 64, created_at, created_at),
+        )
+        conn.execute(
+            "INSERT INTO responses "
+            "(id, session_id, block_id, participant_id, answer, idempotency_key, "
+            "request_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                response_id,
+                session_id,
+                poll_block_id,
+                participant_id,
+                json.dumps("Yes"),
+                "m4-key",
+                "e" * 64,
+                created_at,
+            ),
+        )
+        conn.commit()
+
+    command.upgrade(config, EXPECTED_HEAD)
+    with sqlite3.connect(db_path) as conn:
+        conn.execute("PRAGMA foreign_keys = ON")
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
+            (EXPECTED_HEAD,)
+        ]
+        assert _tables(conn) >= EMOJI_BATTLE_TABLES
+        assert conn.execute(
+            "SELECT answer, idempotency_key FROM responses WHERE id = ?", (response_id,)
+        ).fetchone() == (json.dumps("Yes"), "m4-key")
+
+        battle_block_id = "99999999-9999-9999-9999-999999999999"
+        battle_config = {"title": "Battle", "emojis": ["\U0001f525", "\U0001f4a7"]}
+        conn.execute(
+            "INSERT INTO experience_blocks "
+            "(id, experience_id, position, type, config, created_at, updated_at) "
+            "VALUES (?, ?, 1, 'emoji_battle', ?, ?, ?)",
+            (
+                "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                experience_id,
+                json.dumps(battle_config),
+                created_at,
+                created_at,
+            ),
+        )
+        conn.execute(
+            "INSERT INTO session_blocks "
+            "(session_id, block_id, position, type, config, state) "
+            "VALUES (?, ?, 1, 'emoji_battle', ?, 'active')",
+            (session_id, battle_block_id, json.dumps(battle_config)),
+        )
+        conn.execute(
+            "INSERT INTO emoji_battle_rounds "
+            "(session_id, block_id, active_started_at, active_ends_at, grace_ends_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (
+                session_id,
+                battle_block_id,
+                created_at,
+                "2026-12-24T10:00:20.000000Z",
+                "2026-12-24T10:00:21.000000Z",
+            ),
+        )
+        conn.execute(
+            "INSERT INTO emoji_battle_participants "
+            "(session_id, block_id, participant_id, side, total, updated_at) "
+            "VALUES (?, ?, ?, 1, 42, ?)",
+            (session_id, battle_block_id, participant_id, created_at),
+        )
+        conn.commit()
+        assert conn.execute(
+            "SELECT side, total FROM emoji_battle_participants "
+            "WHERE session_id = ? AND block_id = ? AND participant_id = ?",
+            (session_id, battle_block_id, participant_id),
+        ).fetchone() == (1, 42)
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "INSERT INTO emoji_battle_participants "
+                "(session_id, block_id, participant_id, side, total, updated_at) "
+                "VALUES (?, ?, ?, 2, 0, ?)",
+                (session_id, battle_block_id, "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", created_at),
+            )
+        with pytest.raises(sqlite3.IntegrityError):
+            conn.execute(
+                "UPDATE emoji_battle_participants SET total = -1 "
+                "WHERE session_id = ? AND block_id = ? AND participant_id = ?",
+                (session_id, battle_block_id, participant_id),
+            )
+        conn.rollback()
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []
+        assert conn.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+
+        # Remove battle rows before downgrading (old state/type checks reject them).
+        conn.execute(
+            "DELETE FROM emoji_battle_participants WHERE session_id = ? AND block_id = ?",
+            (session_id, battle_block_id),
+        )
+        conn.execute(
+            "DELETE FROM emoji_battle_rounds WHERE session_id = ? AND block_id = ?",
+            (session_id, battle_block_id),
+        )
+        conn.execute(
+            "DELETE FROM session_blocks WHERE session_id = ? AND block_id = ?",
+            (session_id, battle_block_id),
+        )
+        conn.execute(
+            "DELETE FROM experience_blocks WHERE id = ?",
+            ("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",),
+        )
+        conn.commit()
+
+    command.downgrade(config, M4_REVISION)
+    with sqlite3.connect(db_path) as conn:
+        assert conn.execute("SELECT version_num FROM alembic_version").fetchall() == [
+            (M4_REVISION,)
+        ]
+        assert _tables(conn).isdisjoint(EMOJI_BATTLE_TABLES)
+        assert conn.execute(
+            "SELECT answer, idempotency_key FROM responses WHERE id = ?", (response_id,)
+        ).fetchone() == (json.dumps("Yes"), "m4-key")
+        assert conn.execute("PRAGMA foreign_key_check").fetchall() == []

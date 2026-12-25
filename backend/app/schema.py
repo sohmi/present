@@ -90,7 +90,7 @@ experience_blocks = Table(
         name="uq_experience_blocks_experience_position",
     ),
     CheckConstraint(
-        "type IN ('welcome', 'content', 'poll')",
+        "type IN ('welcome', 'content', 'poll', 'emoji_battle')",
         name="ck_experience_blocks_type",
     ),
 )
@@ -144,11 +144,11 @@ session_blocks = Table(
     Column("config", JSON(none_as_null=True), nullable=False),
     Column("state", String(16), nullable=False, server_default="pending"),
     CheckConstraint(
-        "type IN ('welcome', 'content', 'poll')",
+        "type IN ('welcome', 'content', 'poll', 'emoji_battle')",
         name="ck_session_blocks_type",
     ),
     CheckConstraint(
-        "state IN ('pending', 'open', 'closed', 'revealed')",
+        "state IN ('pending', 'open', 'closed', 'revealed', 'ready', 'active', 'finalized')",
         name="ck_session_blocks_state",
     ),
     UniqueConstraint(
@@ -218,4 +218,79 @@ Index(
     "ix_responses_session_block",
     responses.c.session_id,
     responses.c.block_id,
+)
+
+emoji_battle_rounds = Table(
+    "emoji_battle_rounds",
+    metadata,
+    Column("session_id", String(36), primary_key=True),
+    Column("block_id", String(36), primary_key=True),
+    Column("ready_ends_at", String(32), nullable=True),
+    Column("active_started_at", String(32), nullable=True),
+    Column("active_ends_at", String(32), nullable=True),
+    Column("grace_ends_at", String(32), nullable=True),
+    Column("active_elapsed_ms", Integer, nullable=False, server_default="0"),
+    Column("paused_phase", String(16), nullable=True),
+    Column("paused_remaining_ms", Integer, nullable=True),
+    Column("finalized_at", String(32), nullable=True),
+    Column("winner_side", Integer, nullable=True),
+    Column("final_total_0", Integer, nullable=False, server_default="0"),
+    Column("final_total_1", Integer, nullable=False, server_default="0"),
+    ForeignKeyConstraint(
+        ["session_id", "block_id"],
+        ["session_blocks.session_id", "session_blocks.block_id"],
+        ondelete="CASCADE",
+        name="fk_emoji_battle_rounds_session_block",
+    ),
+    CheckConstraint(
+        "winner_side IS NULL OR winner_side IN (0, 1)",
+        name="ck_emoji_battle_rounds_winner_side",
+    ),
+    CheckConstraint(
+        "paused_phase IS NULL OR paused_phase IN ('ready', 'active', 'grace')",
+        name="ck_emoji_battle_rounds_paused_phase",
+    ),
+    CheckConstraint(
+        "active_elapsed_ms >= 0",
+        name="ck_emoji_battle_rounds_active_elapsed",
+    ),
+    CheckConstraint(
+        "paused_remaining_ms IS NULL OR paused_remaining_ms >= 0",
+        name="ck_emoji_battle_rounds_paused_remaining",
+    ),
+    CheckConstraint(
+        "final_total_0 >= 0 AND final_total_1 >= 0",
+        name="ck_emoji_battle_rounds_final_totals",
+    ),
+)
+
+emoji_battle_participants = Table(
+    "emoji_battle_participants",
+    metadata,
+    Column("session_id", String(36), primary_key=True),
+    Column("block_id", String(36), primary_key=True),
+    Column("participant_id", String(36), primary_key=True),
+    Column("side", Integer, nullable=False),
+    Column("total", Integer, nullable=False, server_default="0"),
+    Column("updated_at", String(32), nullable=False),
+    ForeignKeyConstraint(
+        ["session_id", "block_id"],
+        ["session_blocks.session_id", "session_blocks.block_id"],
+        ondelete="CASCADE",
+        name="fk_emoji_battle_participants_session_block",
+    ),
+    ForeignKeyConstraint(
+        ["participant_id"],
+        ["participants.id"],
+        ondelete="CASCADE",
+        name="fk_emoji_battle_participants_participant",
+    ),
+    CheckConstraint(
+        "side IN (0, 1)",
+        name="ck_emoji_battle_participants_side",
+    ),
+    CheckConstraint(
+        "total >= 0",
+        name="ck_emoji_battle_participants_total",
+    ),
 )

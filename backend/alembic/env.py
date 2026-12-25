@@ -66,7 +66,11 @@ def run_migrations_online() -> None:
             cursor = dbapi_connection.cursor()  # type: ignore[attr-defined]
             try:
                 cursor.execute("PRAGMA journal_mode=WAL")
-                cursor.execute("PRAGMA foreign_keys=ON")
+                # SQLite batch table rebuilds drop and recreate referenced tables;
+                # keep FK enforcement off for the migration connection so dropping
+                # session_blocks cannot cascade-delete responses. The app engine
+                # still enables foreign_keys=ON for every runtime connection.
+                cursor.execute("PRAGMA foreign_keys=OFF")
                 cursor.execute(f"PRAGMA busy_timeout={BUSY_TIMEOUT_MS}")
                 cursor.execute("PRAGMA synchronous=FULL")
             finally:
