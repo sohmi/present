@@ -93,6 +93,10 @@ describe('Present screen', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Welcome aboard' })).toBeInTheDocument();
     expect(screen.getByText('Hello there')).toBeInTheDocument();
     expect(screen.getByTestId('session-status')).toHaveTextContent('Live');
+    expect(document.querySelector('[data-block-type="welcome"]')).toHaveClass(
+      'block-enter',
+      'bg-primary-soft',
+    );
     expect(screen.queryByText(/Waiting for the host to begin/)).not.toBeInTheDocument();
 
     // Stale revision is ignored.
@@ -204,6 +208,10 @@ describe('Present screen', () => {
     act(() => socket.emit(open));
 
     expect(screen.getByText('Voting is open')).toBeInTheDocument();
+    expect(document.querySelector('[data-block-type="poll"]')).toHaveClass(
+      'block-enter',
+      'bg-green-soft',
+    );
     const optionList = screen.getByRole('list', { name: 'Poll options' });
     expect(within(optionList).getByText('Spring')).toBeInTheDocument();
     expect(within(optionList).getByText('Summer')).toBeInTheDocument();
@@ -256,6 +264,10 @@ describe('Present screen', () => {
     expect(within(results).getByText('Summer')).toBeInTheDocument();
     expect(within(results).getByText(/33%/)).toBeInTheDocument();
     expect(within(results).getByRole('list', { name: 'Revealed results' })).toBeInTheDocument();
+    const fills = document.querySelectorAll<HTMLElement>('.poll-bar-fill');
+    expect(fills).toHaveLength(2);
+    expect(fills[0].style.transform).toContain('scaleX(0.67)');
+    expect(fills[1].style.transform).toContain('scaleX(0.33)');
     expect(screen.getByTestId('submission-count')).toHaveTextContent('3 votes in');
     expect(screen.queryAllByRole('button')).toHaveLength(0);
 
@@ -274,6 +286,10 @@ describe('Present screen', () => {
       screen.getByRole('heading', { level: 2, name: 'Thanks for playing' }),
     ).toBeInTheDocument();
     expect(screen.getByText('See you next time.')).toBeInTheDocument();
+    expect(document.querySelector('[data-block-type="content"]')).toHaveClass(
+      'block-enter',
+      'bg-sky-soft',
+    );
     expect(screen.queryByText('Favourite season?')).not.toBeInTheDocument();
     expect(screen.queryByText('Spring')).not.toBeInTheDocument();
     expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();

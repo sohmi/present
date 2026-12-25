@@ -34,7 +34,22 @@
   }
 }
 
+.poll-bar-fill {
+  transform-origin: left center;
+}
+
 @media (prefers-reduced-motion: no-preference) {
+  @keyframes block-enter {
+    from {
+      opacity: 0;
+      transform: translateY(14px) scale(0.99);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
   @keyframes vote-counted-pop {
     from {
       opacity: 0.65;
@@ -46,8 +61,23 @@
     }
   }
 
+  @keyframes poll-bar-grow {
+    from {
+      transform: scaleX(0);
+    }
+  }
+
+  .block-enter {
+    animation: block-enter var(--motion-base) var(--ease-out-soft);
+  }
+
   .vote-counted-pop {
     animation: vote-counted-pop 180ms ease-out;
+  }
+
+  .poll-bar-fill {
+    animation: poll-bar-grow 520ms var(--ease-out-soft);
+    transition: transform 420ms var(--ease-out-soft);
   }
 }
 
@@ -59,5 +89,12 @@
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .block-enter,
+  .vote-counted-pop,
+  .poll-bar-fill {
+    animation: none !important;
+    transition: none !important;
   }
 }

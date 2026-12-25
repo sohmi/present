@@ -15,7 +15,8 @@
 - `b877440` test: cover participant voting and host live tally
 - `23a1cdd` test: drive voting, retry, replay and reveal in browser journey
 - `62704c4` docs: document M4 voting and results
-- follow-up (this commit): show live poll results to participants after voting
+- `760aaa7` feat: show live poll results to participants after voting
+- follow-up (this commit): redesign Participant and Present around the current block
 
 ## Implementation
 - **Backend:** `0005_m4_responses` adds `responses` with unique
@@ -50,6 +51,23 @@
   distribution before reveal. `PublicBlockCard` accepts optional `voteStatus` /
   `voteForm` slots so Present stays read-only. Landing copy now reflects live
   voting instead of “arrives next”.
+- **Full-screen block stages:** `lib/blockUi.ts` maps block types to stage,
+  accent and eyebrow classes/labels (welcome coral, content soft blue, poll
+  green). `PublicBlockCard` renders a full-screen block-coloured stage with
+  large responsive typography, read-only Present options/compact revealed-option
+  chips, and white poll/result cards. Both Participant and Present key the card
+  by `currentBlock.id` so each block change triggers the brief `block-enter`
+  transition. Present's lobby is a full-screen join hero (huge code, large QR,
+  URL, title) while live/paused/ended states keep a compact join-code/QR dock in
+  the header; Participant uses a slim transparent top bar over the stage and
+  full-screen lobby/live/ended layouts. Paused/reconnecting/ended notices remain
+  clear and read-only screens keep zero buttons/radios.
+- **Motion:** `index.css` defines `block-enter` (~240 ms) and `poll-bar-grow`
+  (~520 ms) plus bar transform transitions only under
+  `prefers-reduced-motion: no-preference`; `PollBars` positions fills with
+  `transform: scaleX(fraction)`, animating growth on mount and updates. Under
+  `prefers-reduced-motion: reduce`, block-enter, vote-pop and poll-bar animation
+  and transitions are explicitly disabled (bars render at final size immediately).
 - **Host/Present:** verified existing `ControlRoom` live tally/controls and
   Present reveal/hide; Vitest/E2E cover live tally from WS snapshots through
   reveal, voter-only participant live results, and Present never receiving
@@ -65,21 +83,27 @@
   votes), 2-vote 50/50 tally with both phones showing live results while
   Present stays distribution-free, API probes for replay 200 / key reuse 409 /
   duplicate 409, Reveal bars on all public views, Advance hiding results,
-  pause/resume, end, and dashboard.
+  pause/resume, end, and dashboard. Also asserts block-colour stages, default
+  block/bar animation names on Present/phones, and Present computed animation/
+  transition `none` after `emulateMedia({ reducedMotion: 'reduce' })`.
 
 ## Verification
-- Backend (change 1): `ruff format --check .` 63 files formatted; `ruff check .`
-  clean; `mypy app` 39 files clean; `pytest --disable-warnings -ra`
-  **115 passed, 1 warning in 205.89s** (includes stricter voter/non-voter and
-  presenter distribution assertions plus restart coverage).
-- Frontend (change 1): `npm run format:check` pass, `npm run lint` pass,
-  `npm run typecheck` pass, `npm test` **56 passed (11 files)**.
-- `npm run test:e2e` (change 1): build passed, **3 passed (37.9s)** (2 session +
-  1 editor), against a fresh Alembic DB through `0005_m4_responses`.
+- Backend (change 1; backend unchanged in change 2): `ruff format --check .` 63
+  files formatted; `ruff check .` clean; `mypy app` 39 files clean;
+  `pytest --disable-warnings -ra` **115 passed, 1 warning in 205.89s** (stricter
+  voter/non-voter and presenter distribution assertions plus restart coverage).
+- Frontend (change 2 final): `npm run format:check` pass, `npm run lint` pass,
+  `npm run typecheck` pass, `npm test` **56 passed (11 files)** in 8.80s
+  (includes block-colour, transition-class and bar-transform assertions).
+- `npm run test:e2e` (change 2 final): build passed, **3 passed (50.1s)** (2
+  session + 1 editor), against a fresh Alembic DB through `0005_m4_responses`,
+  including block-colour, default animation and reduced-motion checks.
 
 ## Unverified / not done
 - Manual two-phone LAN QA (real devices) — not performed; E2E uses headless
-  Chromium phone-sized contexts over HTTP/WS on localhost.
+  Chromium phone-sized contexts over HTTP/WS on localhost. No separate
+  projector-scale visual/screenshot review was done beyond the Playwright
+  layout/class/computed-style checks.
 - M5 items (rate limiting, CSP, remaining hardening/polish/QA/demo script) are
   explicitly out of scope and untouched.
 - `npm audit` was not rerun in this session; no dependencies changed in M4.

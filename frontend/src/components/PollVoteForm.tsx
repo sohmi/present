@@ -85,18 +85,20 @@ export function PollVoteForm({
     <form
       aria-label="Vote in this poll"
       onSubmit={(event) => void handleSubmit(event)}
-      className="mt-5 space-y-4"
+      className="mt-5 space-y-4 sm:mt-6"
     >
       <fieldset disabled={pending}>
-        <legend className="text-sm font-semibold text-ink-muted">Choose one answer</legend>
-        <div className="mt-2.5 space-y-2.5">
+        <legend className="text-sm font-bold uppercase tracking-[0.14em] text-green-ink">
+          Choose one answer
+        </legend>
+        <div className="mt-3 space-y-3">
           {options.map((option, index) => {
             const checked = selected === option;
             return (
               <label
                 key={`${index}-${option}`}
-                className={`flex min-h-12 cursor-pointer items-center gap-3 rounded-card border px-4 py-3 text-base font-semibold transition-colors duration-150 ${
-                  checked ? 'border-green bg-green-soft' : 'border-line bg-cream'
+                className={`flex min-h-16 cursor-pointer items-center gap-3 rounded-card border-2 px-4 py-3.5 text-lg font-semibold shadow-soft transition-colors duration-150 ${
+                  checked ? 'border-green bg-green-soft' : 'border-line bg-surface'
                 }`}
               >
                 <input
@@ -109,11 +111,11 @@ export function PollVoteForm({
                     setError(null);
                     setRetryable(false);
                   }}
-                  className="h-5 w-5 shrink-0 accent-green"
+                  className="h-5 w-5 shrink-0 accent-green sm:h-6 sm:w-6"
                 />
                 <span
                   aria-hidden="true"
-                  className="grid h-8 w-8 shrink-0 place-items-center rounded-pill bg-green-soft text-sm font-bold text-green-ink"
+                  className="grid h-9 w-9 shrink-0 place-items-center rounded-pill bg-green-soft text-base font-extrabold text-green-ink"
                 >
                   {String.fromCharCode(65 + index)}
                 </span>
@@ -127,7 +129,7 @@ export function PollVoteForm({
       {error ? (
         <p
           role="alert"
-          className="rounded-card border border-primary bg-primary-soft px-4 py-3 text-sm font-semibold text-primary-strong"
+          className="rounded-card border-2 border-primary bg-primary-soft px-4 py-3 text-base font-semibold text-primary-strong"
         >
           {error}
         </p>
@@ -136,7 +138,7 @@ export function PollVoteForm({
       <button
         type="submit"
         disabled={!selected || pending}
-        className="inline-flex min-h-12 w-full items-center justify-center rounded-pill bg-primary px-6 text-base font-bold text-ink shadow-soft transition-colors duration-150 hover:bg-primary-soft disabled:cursor-not-allowed disabled:opacity-50"
+        className="inline-flex min-h-14 w-full items-center justify-center rounded-pill bg-primary px-6 text-lg font-bold text-ink shadow-card transition-colors duration-150 hover:bg-primary-soft disabled:cursor-not-allowed disabled:opacity-50 sm:min-h-16 sm:text-xl"
       >
         {pending ? 'Submitting…' : retryable ? 'Try again' : 'Submit vote'}
       </button>

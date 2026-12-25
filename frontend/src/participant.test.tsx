@@ -123,6 +123,7 @@ describe('participant join flow', () => {
     expect(screen.getAllByText('Asha').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('Morning Warmup')).toBeInTheDocument();
     expect(screen.getByTestId('participant-lobby')).toHaveTextContent("You're in!");
+    expect(screen.getByTestId('participant-lobby')).toHaveClass('block-enter');
     expect(screen.getByTestId('session-status')).toHaveTextContent('Lobby');
 
     // Mobile participant screen has no navigation or form controls.
@@ -358,6 +359,10 @@ describe('participant session screen', () => {
     expect(openSnapshot.distribution).toBeNull();
     act(() => socket.emit(openSnapshot));
     expect(screen.getByText('Voting is open')).toBeInTheDocument();
+    expect(document.querySelector('[data-block-type="poll"]')).toHaveClass(
+      'block-enter',
+      'bg-green-soft',
+    );
     expect(screen.getByRole('group', { name: 'Choose one answer' })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: 'Spring' })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: 'Summer' })).toBeInTheDocument();
@@ -461,6 +466,10 @@ describe('participant session screen', () => {
     act(() => first.open());
     act(() => first.emit(mockApi.publicState('s1')));
     expect(screen.getByRole('heading', { level: 2, name: 'Welcome aboard' })).toBeInTheDocument();
+    expect(document.querySelector('[data-block-type="welcome"]')).toHaveClass(
+      'block-enter',
+      'bg-primary-soft',
+    );
 
     vi.useFakeTimers();
     act(() => first.serverClose());
@@ -649,6 +658,10 @@ describe('participant session screen', () => {
     expect(within(liveResults).getByRole('list', { name: 'Live results' })).toBeInTheDocument();
     expect(within(liveResults).getByText(/67%/)).toBeInTheDocument();
     expect(within(liveResults).getByText(/33%/)).toBeInTheDocument();
+    const liveFills = document.querySelectorAll<HTMLElement>('.poll-bar-fill');
+    expect(liveFills).toHaveLength(2);
+    expect(liveFills[0].style.transform).toContain('scaleX(0.67)');
+    expect(liveFills[1].style.transform).toContain('scaleX(0.33)');
 
     const session = mockApi.sessions[0];
     expect(session.responses).toHaveLength(1);
@@ -698,6 +711,10 @@ describe('participant session screen', () => {
     session.revision = 10;
     act(() => socket.emit(mockApi.publicState('s-poll')));
     expect(screen.getByRole('heading', { level: 2, name: 'Thanks' })).toBeInTheDocument();
+    expect(document.querySelector('[data-block-type="content"]')).toHaveClass(
+      'block-enter',
+      'bg-sky-soft',
+    );
     expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
     expect(screen.queryByTestId('poll-bars')).not.toBeInTheDocument();
     expect(screen.queryByTestId('vote-counted')).not.toBeInTheDocument();

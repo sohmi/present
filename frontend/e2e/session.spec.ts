@@ -195,7 +195,16 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
     await expect(view.getByTestId('session-status')).toHaveText('Live');
     await expect(view.getByRole('heading', { level: 2, name: 'Welcome' })).toBeVisible();
     await expect(view.getByText('Waiting for the host to start')).toHaveCount(0);
+    await expect(view.locator('[data-block-type="welcome"]')).toHaveClass(/bg-primary-soft/);
+    await expect(view.locator('[data-block-type="welcome"]')).toHaveClass(/block-enter/);
   }
+  expect(
+    await presentPage
+      .locator('[data-block-type="welcome"]')
+      .evaluate((element) => getComputedStyle(element).animationName),
+  ).toContain('block-enter');
+  // Present respects reduced motion while phones keep the short default transition.
+  await presentPage.emulateMedia({ reducedMotion: 'reduce' });
 
   // Advance to the poll: pending question only, no options, waiting message.
   await page.getByRole('button', { name: 'Next block' }).click();
@@ -205,6 +214,7 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   for (const view of [presentPage, phoneA, phoneB]) {
     await expect(view.getByRole('heading', { level: 2, name: 'New poll' })).toBeVisible();
     await expect(view.locator('[data-block-state="pending"]')).toBeVisible();
+    await expect(view.locator('[data-block-type="poll"]')).toHaveClass(/bg-green-soft/);
     await expect(view.getByTestId('poll-waiting')).toContainText('Waiting for the poll to open');
     await expect(view.getByRole('list', { name: 'Poll options' })).toHaveCount(0);
     await expect(view.getByText('Option 1')).toHaveCount(0);
@@ -214,6 +224,11 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
     await expect(view.getByRole('button')).toHaveCount(0);
     await expect(view.getByRole('radio')).toHaveCount(0);
   }
+  expect(
+    await presentPage
+      .locator('[data-block-type="poll"]')
+      .evaluate((element) => getComputedStyle(element).animationName),
+  ).toBe('none');
 
   // Open the poll: phones get voting controls; Present stays read-only.
   await page.getByRole('button', { name: 'Open poll' }).click();
@@ -306,6 +321,13 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
       hasText: 'Option 2',
     }),
   ).toContainText('0 (0%)');
+  await expect(phoneA.locator('.poll-bar-fill')).toHaveCount(2);
+  expect(
+    await phoneA
+      .locator('.poll-bar-fill')
+      .first()
+      .evaluate((element) => getComputedStyle(element).animationName),
+  ).toContain('poll-bar-grow');
   await expect(phoneB.getByRole('radio', { name: 'Option 2' })).toBeVisible();
 
   // Close the poll before Ben votes: voting disappears and the server rejects a closed-vote attempt.
@@ -438,6 +460,14 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   await expect(phoneA.getByTestId('vote-counted')).toContainText('You voted for Option 1.');
   await expect(phoneB.getByTestId('vote-counted')).toContainText('You voted for Option 2.');
   await expect(page.getByTestId('live-tally-count')).toHaveText('2 votes in');
+  const reducedBarStyles = await presentPage
+    .locator('.poll-bar-fill')
+    .first()
+    .evaluate((element) => {
+      const style = getComputedStyle(element);
+      return { animationName: style.animationName, transitionProperty: style.transitionProperty };
+    });
+  expect(reducedBarStyles).toEqual({ animationName: 'none', transitionProperty: 'none' });
 
   // Advance to the content block: revealed results disappear everywhere with the poll.
   await page.getByRole('button', { name: 'Next block' }).click();
@@ -445,6 +475,7 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   await expect(page.getByRole('button', { name: 'Next block' })).toBeDisabled();
   for (const view of [presentPage, phoneA, phoneB]) {
     await expect(view.getByRole('heading', { level: 2, name: 'Content' })).toBeVisible();
+    await expect(view.locator('[data-block-type="content"]')).toHaveClass(/bg-sky-soft/);
     await expect(view.getByTestId('poll-results')).toHaveCount(0);
     await expect(view.getByTestId('poll-bars')).toHaveCount(0);
     await expect(view.getByText('Results are in')).toHaveCount(0);
