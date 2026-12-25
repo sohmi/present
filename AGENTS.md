@@ -23,5 +23,4 @@
   - `npm run format:check`
   - `npm run typecheck`
   - `npm run build`
-  - `npm run format` (applies Prettier)
   - `npm run test:e2e`
