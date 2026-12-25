@@ -7,6 +7,8 @@ Supported block types and limits:
   ``image_url`` (http(s) URL, ≤500)
 * ``poll`` — question (1–200), 2–8 unique non-empty options (each 1–100);
   single-choice only
+* ``emoji_battle`` — optional title (≤80), exactly two distinct non-empty
+  emoji strings (each 1–16 chars, no control characters)
 
 Validation both checks types/lengths and returns a normalized config (strings
 trimmed, absent optional fields filled in) that is what gets stored and later
@@ -18,7 +20,7 @@ from __future__ import annotations
 from typing import Any
 from urllib.parse import urlparse
 
-BLOCK_TYPES: tuple[str, ...] = ("welcome", "content", "poll")
+BLOCK_TYPES: tuple[str, ...] = ("welcome", "content", "poll", "emoji_battle")
 
 WELCOME_TITLE_MAX = 80
 WELCOME_BODY_MAX = 300
@@ -29,6 +31,9 @@ POLL_QUESTION_MAX = 200
 POLL_OPTION_MAX = 100
 POLL_MIN_OPTIONS = 2
 POLL_MAX_OPTIONS = 8
+EMOJI_BATTLE_TITLE_MAX = 80
+EMOJI_BATTLE_EMOJI_MAX = 16
+EMOJI_BATTLE_SIDES = 2
 
 
 class BlockConfigError(Exception):
@@ -192,6 +197,62 @@ def _poll_options(
     return normalized
 
 
+def _emoji_battle_emojis(
+    config: dict[str, Any],
+    *,
+    prefix: list[Any],
+    errors: list[dict[str, Any]],
+) -> list[str]:
+    loc = prefix + ["emojis"]
+    if "emojis" not in config or config["emojis"] is None:
+        errors.append(_error(loc, "Exactly two emojis are required.", "missing"))
+        return []
+    raw_emojis = config["emojis"]
+    if not isinstance(raw_emojis, list):
+        errors.append(_error(loc, "Emojis must be a list.", "list_type"))
+        return []
+    if len(raw_emojis) != EMOJI_BATTLE_SIDES:
+        errors.append(
+            _error(
+                loc,
+                f"Provide exactly {EMOJI_BATTLE_SIDES} emojis.",
+                "value_error",
+            )
+        )
+    normalized: list[str] = []
+    first_index_by_text: dict[str, int] = {}
+    for index, raw_emoji in enumerate(raw_emojis):
+        item_loc = loc + [index]
+        if not isinstance(raw_emoji, str):
+            errors.append(_error(item_loc, "Emoji must be a string.", "string_type"))
+            continue
+        text = raw_emoji.strip()
+        if not text:
+            errors.append(_error(item_loc, "Emoji must not be blank.", "string_too_short"))
+            continue
+        if len(text) > EMOJI_BATTLE_EMOJI_MAX:
+            errors.append(
+                _error(
+                    item_loc,
+                    f"Emoji must be at most {EMOJI_BATTLE_EMOJI_MAX} characters.",
+                    "string_too_long",
+                )
+            )
+        if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+            errors.append(
+                _error(item_loc, "Emoji must not contain control characters.", "value_error")
+            )
+        if text in first_index_by_text:
+            first_number = first_index_by_text[text] + 1
+            errors.append(
+                _error(item_loc, f"Emoji duplicates emoji {first_number}.", "value_error")
+            )
+        else:
+            first_index_by_text[text] = index
+        normalized.append(text)
+    return normalized
+
+
 def validate_block_config(
     block_type: str,
     config: Any,
@@ -247,7 +308,7 @@ def validate_block_config(
         )
         image_url = _optional_image_url(config, prefix=prefix, errors=errors)
         normalized = {"title": title, "body": body, "image_url": image_url}
-    else:
+    elif block_type == "poll":
         _check_allowed_keys(config, ("question", "options"), prefix, errors)
         question = _required_text(
             config,
@@ -259,6 +320,18 @@ def validate_block_config(
         )
         options = _poll_options(config, prefix=prefix, errors=errors)
         normalized = {"question": question, "options": options}
+    else:
+        _check_allowed_keys(config, ("title", "emojis"), prefix, errors)
+        title = _optional_text(
+            config,
+            "title",
+            label="Title",
+            max_length=EMOJI_BATTLE_TITLE_MAX,
+            prefix=prefix,
+            errors=errors,
+        )
+        emojis = _emoji_battle_emojis(config, prefix=prefix, errors=errors)
+        normalized = {"title": title, "emojis": emojis}
 
     if errors:
         raise BlockConfigError(errors)

@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 Title = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=120)]
 Description = Annotated[str, StringConstraints(strip_whitespace=True, max_length=2000)]
-BlockType = Literal["welcome", "content", "poll"]
+BlockType = Literal["welcome", "content", "poll", "emoji_battle"]
 
 
 class ExperienceCreateIn(BaseModel):

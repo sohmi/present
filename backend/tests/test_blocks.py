@@ -1050,3 +1050,82 @@ async def test_block_and_publish_mutations_require_csrf(client: AsyncClient) -> 
     }
     assert unchanged["published_revision"] == 0
     assert unchanged["published_snapshot"] is None
+
+
+async def test_emoji_battle_config_validation_and_publish_snapshot(
+    client: AsyncClient,
+) -> None:
+    await signup(client)
+    exp = await create_experience(client, title="Battle test")
+    eid = exp["id"]
+
+    added = await add_block(
+        client,
+        eid,
+        if_match=1,
+        block_type="emoji_battle",
+        config={"title": "  Fire vs Water  ", "emojis": [" \U0001f525 ", "\U0001f4a7"]},
+    )
+    assert added.status_code == 201, added.text
+    draft = added.json()
+    assert draft["draft_version"] == 2
+    battle = draft["blocks"][0]
+    assert battle["type"] == "emoji_battle"
+    assert battle["config"] == {"title": "Fire vs Water", "emojis": ["\U0001f525", "\U0001f4a7"]}
+
+    # Minimal config: optional title defaults to empty, emojis are required.
+    draft = await _add_block(
+        client,
+        eid,
+        version=2,
+        block_type="emoji_battle",
+        config={"emojis": ["\u26a1", "\U0001f30a"]},
+    )
+    assert draft["blocks"][1]["config"] == {"title": "", "emojis": ["\u26a1", "\U0001f30a"]}
+
+    invalid_cases: list[dict[str, Any]] = [
+        {},
+        {"emojis": ["\U0001f525"]},
+        {"emojis": ["\U0001f525", "\U0001f4a7", "\u26a1"]},
+        {"emojis": ["\U0001f525", "\U0001f525"]},
+        {"emojis": ["\U0001f525", "   "]},
+        {"emojis": ["\U0001f525", 2]},
+        {"emojis": ["\U0001f525", "x" * 17]},
+        {"emojis": ["\U0001f525", "a\nb"]},
+        {"emojis": "fire,water"},
+        {"title": "t" * 81, "emojis": ["\U0001f525", "\U0001f4a7"]},
+        {"emojis": ["\U0001f525", "\U0001f4a7"], "extra": True},
+    ]
+    for config in invalid_cases:
+        response = await add_block(
+            client, eid, if_match=3, block_type="emoji_battle", config=config
+        )
+        error = assert_error(response, 422, "validation_error")
+        assert error["details"]["errors"], config
+
+    # Publish freezes the normalized emoji_battle config into the snapshot.
+    published = await api_call(client, "POST", f"/api/v1/experiences/{eid}/publish", if_match=3)
+    assert published.status_code == 200, published.text
+    snapshot = published.json()["published_snapshot"]
+    assert snapshot["blocks"][0]["type"] == "emoji_battle"
+    assert snapshot["blocks"][0]["config"] == {
+        "title": "Fire vs Water",
+        "emojis": ["\U0001f525", "\U0001f4a7"],
+    }
+    assert snapshot["blocks"][1]["config"] == {"title": "", "emojis": ["\u26a1", "\U0001f30a"]}
+
+    # Later draft edits never change the published snapshot.
+    battle_id = draft["blocks"][0]["id"]
+    edited = await api_call(
+        client,
+        "PATCH",
+        f"/api/v1/blocks/{battle_id}",
+        if_match=4,
+        json_body={"config": {"title": "Changed", "emojis": ["\u2600", "\u2601"]}},
+    )
+    assert edited.status_code == 200, edited.text
+    current = await _draft(client, eid)
+    assert current["published_snapshot"]["blocks"][0]["config"] == {
+        "title": "Fire vs Water",
+        "emojis": ["\U0001f525", "\U0001f4a7"],
+    }
