@@ -1,7 +1,7 @@
 # Interactive Experience Platform — Vertical Slice Build Plan
 
-**Revision:** 3.4 (full-screen block-focused Participant and Present stages with per-block colour, short transitions, animated result bars and reduced-motion support)
-**Status:** Approved direction for implementation — no code written yet
+**Revision:** 3.5 (post-M4 `emoji_battle`: 3 s get-ready + 20 s round + 1 s grace, authoritative running totals capped by active time, in-memory totals flushed every 250 ms, side join/lock, auto-finalisation and overdue recovery)
+**Status:** Approved direction for implementation — M0–M4 built; `emoji_battle` backend steps 1–6 under implementation (UI follows later)
 **Source:** `interactive_experience_platform_project_blueprint.pdf` (17 pages)
 **Project folder:** `interactive-experience-platform/`
 **Plan date:** 2026-12-23
@@ -15,6 +15,8 @@
 > Revision 3.3 changes: participants see live poll results only after submitting their own vote for the current poll; before that, the server must not send them tallies unless the host has revealed. Present's reveal-only result rules are unchanged.
 >
 > Revision 3.4 changes: Participant and Present are rebuilt around the current block as a full-screen stage with large typography and the block's colour (welcome coral, content soft blue, poll green); block changes enter with a short transition, result bars grow and update with a short animation, and all motion is disabled under `prefers-reduced-motion`.
+>
+> Revision 3.5 changes: `emoji_battle` is redesigned around a 3-second get-ready phase, a 20-second active round and a 1-second grace window; phones report a running total every 500 ms instead of batches; the server keeps the highest accepted total per participant capped at `20 + 15 × active seconds`; each phone chooses and locks a side; totals live in memory and are persisted (with one revision bump and broadcast) at most every 250 ms and again before finalisation; no batch table, token bucket or 429 tap path exists. This revision also adds automatic finalisation, pause/resume deadline freezing, overdue recovery, public live battle scores, tie handling (including 0–0) and the 50-player/20-second load requirement. The old batch-ID/token-bucket/1 Hz design in §15 is superseded.
 
 ---
 
@@ -43,7 +45,7 @@ Everything is built so quiz scoring, the leaderboard, uploads, export, and `emoj
 ### Explicitly deferred (after the slice)
 
 - Quiz scoring, correct answers, explanations, leaderboard
-- **`emoji_battle`** — specified in §15, built after M4, outside slice acceptance criteria
+- **`emoji_battle`** — specified in §15, built as a post-M4 feature outside slice acceptance criteria (backend built first; UI later)
 - Image uploads (content block takes a URL only)
 - Word cloud, Q&A, timer, spinner, rating, ranking, team mode
 - Self-paced mode, branching, templates marketplace, AI generation
@@ -109,6 +111,7 @@ interactive-experience-platform/
 │   │   │   ├── sessions/        # lifecycle, state machine, join codes, projections, control
 │   │   │   ├── participants/    # join/rejoin, cookies, state
 │   │   │   ├── interactions/    # response validation, idempotency, tally
+│   │   │   ├── emoji_battle/    # battle lifecycle, side/total API, in-memory totals, 250 ms flusher, timer scheduler
 │   │   │   └── realtime/        # connection manager, host/public WS endpoints, sender tasks
 │   │   └── ...
 │   └── tests/
@@ -142,13 +145,15 @@ SQLite-friendly types; UUIDs as 36-char strings; timestamps UTC ISO.
 | `users` | id, email, password_hash (argon2id), display_name, created_at | unique email (normalized lowercase) |
 | `user_sessions` | id, user_id, token_hash (SHA-256), expires_at, created_at, last_seen_at | index user_id; opaque host cookie backing |
 | `experiences` | id, owner_id, title, description, draft_version (int, default 1), published_snapshot (JSON, nullable), published_revision (int, default 0), published_at (nullable), deleted_at (nullable), created_at, updated_at | index (owner_id, updated_at) where deleted_at is null |
-| `experience_blocks` | id, experience_id, position, type (`welcome`/`content`/`poll`), config (JSON), created_at, updated_at | **unique (experience_id, position) always enforced**; index (experience_id, position) |
+| `experience_blocks` | id, experience_id, position, type (`welcome`/`content`/`poll`/`emoji_battle`), config (JSON), created_at, updated_at | **unique (experience_id, position) always enforced**; index (experience_id, position) |
 | `sessions` | id, experience_id, host_id, experience_title, published_revision, status (`lobby`/`live`/`paused`/`ended`), join_code, current_block_id (nullable), revision (int, default 0), created_at, started_at, ended_at | unique join_code where status != 'ended' (partial index), so an ended session keeps its code and a later session may reuse it; join-code lookup resolves a non-ended (`lobby`/`live`/`paused`) session first; if there is none, it uses the most recently ended session with that code (`ended_at DESC`); index (host_id, status) |
-| `session_blocks` | **session_id, block_id** (composite PK), position, type, config (JSON), state (`pending`/`open`/`closed`/`revealed`) | block_id is the UUID from the published snapshot; same block may appear in many sessions |
+| `session_blocks` | **session_id, block_id** (composite PK), position, type, config (JSON), state (`pending`/`open`/`closed`/`revealed`/`ready`/`active`/`finalized`) | block_id is the UUID from the published snapshot; same block may appear in many sessions |
 | `participants` | id, session_id, display_name, display_name_normalized, token_hash (SHA-256), joined_at, last_seen_at | unique (session_id, display_name_normalized); index session_id |
 | `responses` | id, session_id, block_id, participant_id, answer (JSON), idempotency_key, request_hash, created_at | **unique (participant_id, block_id)**; **unique (participant_id, idempotency_key)**; composite FK (session_id, block_id) → session_blocks |
+| `emoji_battle_rounds` | **session_id, block_id** (composite PK, FK → session_blocks), ready_ends_at, active_started_at, active_ends_at, grace_ends_at, active_elapsed_ms, paused_phase, paused_remaining_ms, finalized_at, winner_side (nullable 0/1), final_total_0, final_total_1 | one round row per battle block; timestamps UTC ISO; nullable when not applicable |
+| `emoji_battle_participants` | **session_id, block_id, participant_id** (composite PK; FK → session_blocks, participants), side (0/1), total (int ≥ 0), updated_at | one row per participant per battle; unique (session_id, block_id, participant_id); side locked once chosen |
 
-Not in the slice: `experience_versions`, `session_events`, `outbox_events`, `scores`, `rate_limits`, `ws_tickets`. `sessions.revision` replaces sequence numbers; `sessions.current_block_id` is the single pointer, with state stored only on `session_blocks.state`. `emoji_battle` tables are described with that feature in §15 and are not created in the slice.
+Not in the slice: `experience_versions`, `session_events`, `outbox_events`, `scores`, `rate_limits`, `ws_tickets`. `sessions.revision` replaces sequence numbers; `sessions.current_block_id` is the single pointer, with state stored only on `session_blocks.state`. The two `emoji_battle_*` tables are added by the post-M4 `emoji_battle` migration (backend steps 1–6; UI later) and are described in §15; there is no batch table.
 
 ### Snapshot copying rules
 
@@ -172,10 +177,11 @@ Because every intermediate value stays in the temporary range until phase 2, the
 ## 6. State machine
 
 **Session:** `lobby → live ⇄ paused → ended`
-**Block:** `pending → open → closed → revealed`
+**Block:** `pending → open → closed → revealed` (display/poll) and `pending → open → ready → active → finalized` (`emoji_battle`)
 
 - **Display blocks** (`welcome`, `content`): use `pending`, `open`, `closed`. They **open automatically on arrival** (when they become the current block, including via `next` from the lobby). `revealed` is unreachable; `reveal`/`open` on a display block are rejected (409).
 - **Response blocks** (`poll`): use all four states. A **pending poll stays `pending` on arrival** as the current block; the host must use the explicit `open` action before anyone can vote. Responses are accepted only when session is `live`, poll is the current block, and its state is `open`.
+- **Battle blocks** (`emoji_battle`): use `pending`, `open`, `ready`, `active`, `finalized`. A pending battle **auto-opens on arrival** (`open`: side selection allowed, waiting for the host to start). Host `open` on a current `open` battle starts the 3-second get-ready phase (`ready`); `ready → active` after 3 s; the 20-second round is followed by a 1-second grace window (block state stays `active`, projection phase is `grace`); then `finalized` automatically. Side choice is allowed while the current battle is `pending`/`open` and locks once chosen; totals are accepted only while the session is `live`, the battle is current, and its state is `active` (including grace). Pause freezes the current phase's remaining time; resume extends the deadline. Early `reveal`, leaving via `next`/`previous`, or `end` finalizes the battle. `close` is rejected for battles.
 
 ### Invariant (authoritative wording)
 
@@ -202,18 +208,28 @@ Ended sessions preserve the states and `current_block_id` they had at the moment
 | `next` / `previous` | leave rule + enter rule | leave rule + enter rule | leave rule + enter rule | leave rule + enter rule | leave rule + enter rule |
 | `pause` | session → `paused` | allowed | allowed | allowed | allowed |
 
-- **Leave rule** (block being left via `next`/`previous`): `open → closed`; `pending`, `closed`, and `revealed` stay unchanged. A skipped pending poll therefore stays `pending`.
-- **Enter rule** (target block): a `pending` display block becomes `open` automatically on arrival; a `pending` poll **stays `pending`**; `closed` stays `closed`; `revealed` stays `revealed`. This applies to `next` from the lobby as well. Moving back to a closed poll does **not** reopen voting, and moving back to a skipped poll leaves it `pending` until the host uses `open`.
+| Action | Battle current `pending`/`open` | Battle `ready` | Battle `active` | Battle `finalized` |
+|---|---|---|---|---|
+| `open` | `open` → `ready` (**Start battle**); `pending` → `open` | 409 | 409 | 409 |
+| `close` | 409 | 409 | 409 | 409 |
+| `reveal` | → `finalized` (early) | → `finalized` (early) | → `finalized` (early) | 409 `already_revealed` |
+| `next` / `previous` | finalize + leave rule + enter rule | finalize + leave rule + enter rule | finalize + leave rule + enter rule | leave rule + enter rule |
+| `pause` | session → `paused` | session → `paused` (freeze) | session → `paused` (freeze) | session → `paused` |
+
+- **Leave rule** (block being left via `next`/`previous`): `open → closed`; `pending`, `closed`, and `revealed` stay unchanged. A skipped pending poll therefore stays `pending`. A battle in `open`/`ready`/`active` is finalized before leaving; `pending` and `finalized` stay unchanged.
+- **Enter rule** (target block): a `pending` display block becomes `open` automatically on arrival; a `pending` poll **stays `pending`**; a `pending` battle **becomes `open`** automatically on arrival; `closed` stays `closed`; `revealed` stays `revealed`; `finalized` stays `finalized`. This applies to `next` from the lobby as well. Moving back to a closed poll does **not** reopen voting, and moving back to a skipped poll leaves it `pending` until the host uses `open`.
 - **Open semantics:** `open` on a current `pending` poll opens submissions deliberately (**Open poll**). `open` on a current `closed` poll reopens submissions deliberately (**Reopen poll**). Existing votes stay recorded and counted; participants who already submitted still cannot change their answer or submit a second vote (unique `(participant_id, block_id)` still applies); participants who have not voted may vote while it is open. A `revealed` poll can never be reopened.
 - **UI labelling:** the control-room action shows **Open poll** when the current poll is `pending`, **Reopen poll** when it is `closed`, and is unavailable when `open` or `revealed`.
 - **Bounds:** `next` on the last block → 409 `no_next_block`; `previous` on the first block → 409 `no_previous_block`; `previous` in lobby → 409. Ending is always explicit.
-- **State-change rule:** only host control actions mutate block states; joins and votes never do.
+- **State-change rule:** only host control actions and the battle timer/coordinator mutate block states; joins, side choices and totals never do. (The battle timer's automatic `ready → active → grace → finalized` transitions and early finalisation are applied by the battle lifecycle service in the same transaction as the revision bump.)
 
-Implemented as one pure function `apply_action(session_state, blocks, action) -> new_state | error`, shared by all callers and unit-tested across every status × block type × state × action.
+Implemented as one pure function `apply_action(session_state, blocks, action) -> new_state | error`, shared by all callers and unit-tested across every status × block type × state × action. Battle timer transitions and overdue recovery are implemented as pure lifecycle functions with an injectable clock (§15).
 
 ### Submission acceptance
 
-A response is accepted only if: session `live`, target block is the current block, block type `poll`, block state `open`, answer valid. A vote on a `pending` poll returns 409 `block_not_open` (see §8 for the exact order and other codes). Otherwise the appropriate 409/422 applies — *after* the idempotency/existing-response checks in §8.
+A poll response is accepted only if: session `live`, target block is the current block, block type `poll`, block state `open`, answer valid. A vote on a `pending` poll returns 409 `block_not_open` (see §8 for the exact order and other codes). Otherwise the appropriate 409/422 applies — *after* the idempotency/existing-response checks in §8.
+
+An `emoji_battle` side choice is accepted only while the session is `live`, the battle is the current block, its state is `pending` or `open`, and the participant has not locked a different side. A running total is accepted only while the session is `live`, the battle is the current block, its state is `active` (including the 1-second grace window), and the participant has chosen a side; the server stores `max(previous, reported)` capped at `20 + 15 × active_seconds_elapsed`.
 
 ---
 
@@ -241,6 +257,7 @@ The Present/projector screen is host-authenticated and connects to the **public*
 - participant roster (name, joined_at, `connected` flag). Presence fields (connected count + roster `connected` flags) are filled in by the socket's sender immediately before sending, not when the snapshot is queued (see Delivery below).
 - per-poll submission counts
 - **live tally for polls at any state** (host projection only; sent only to host sockets)
+- for the current `emoji_battle`: `title`, `emojis`, `state`, `phase` (`pending`/`open`/`ready`/`active`/`grace`/`finalized`), server-computed `remaining_ms`, per-side totals and participant counts, `winner_side` when finalized, and per-participant `(side, total)` rows (host projection only)
 
 **Public projection:**
 - join code + join URL, status (`lobby`/`live`/`paused`/`ended`), revision, current block id
@@ -255,6 +272,7 @@ The Present/projector screen is host-authenticated and connects to the **public*
   - in the shared public projection and on Present only when the current block is a poll in state `revealed`
   - on an identified participant's own snapshot (REST `/participant/me`, join/rejoin, and that participant's WebSocket frames) only after that participant has submitted their own response for the current poll, or when the poll is `revealed`; before they vote, the server must not send them tallies unless the host has revealed
 - for an identified participant connection: that participant's own submission for the current block (or null)
+- for the current `emoji_battle`: `title`, `emojis`, `state`, `phase`, server-computed `remaining_ms`, live per-side totals and participant counts, `winner_side` when finalized, and for an identified participant `own_side` and `own_total` (restored from in-memory totals overlaid on the persisted row). Live battle scores are public (Present and phones) while the battle is current; non-current battle blocks are never sent.
 
 **Participant live results and Present reveal results:** a participant who has voted sees the current poll's live distribution on their own screen and in their own snapshots (open, closed, reopened, paused, and before reveal), while non-voters and Present receive only the submission count until the host reveals. Present's rules are unchanged: results are visible only while the revealed poll is the current block. When the host advances to another block, participants and Present follow the new current block and no longer show that poll's results. Only the host projection retains tallies of past polls.
 
@@ -264,7 +282,8 @@ The Present/projector screen is host-authenticated and connects to the **public*
 
 - Every session-mutating transaction (join/rejoin, control action, response) updates `sessions.revision` in that transaction. **The snapshot payload sent to clients is built from the revision and session data read within the same transaction**, so the payload is always a consistent pair (`revision`, state).
 - After commit, the handler broadcasts to both endpoints: host projection to host sockets; one shared public projection to public sockets, merging each identified participant's own submission per connection.
-- On connect or reconnect the server sends the current snapshot immediately. No replay.
+- **`emoji_battle` grouped updates:** accepted totals are kept in memory and do not write or broadcast per request. Every 250 ms, if any total changed, the battle coordinator persists the dirty totals in one transaction, bumps `sessions.revision` once, builds snapshots and broadcasts once per session (host + public, with each participant's own side/total merged per connection). Timer transitions (`ready → active`, `active → grace`, `finalized`) and early finalisation flush and broadcast immediately. `remaining_ms` is computed from the server clock at snapshot build time; clients count down locally from it and re-sync on every snapshot.
+- On connect or reconnect the server sends the current snapshot immediately. No replay. For a current battle, the snapshot overlays in-memory accepted totals on persisted rows, so refresh/reconnect restores the participant's side and total even before the next 250 ms flush.
 - **Revision guard:** every snapshot includes `revision`. Clients apply a snapshot only if `revision ≥` the highest applied so far. A late REST response can never overwrite a newer WS push.
 - **Participant connect/disconnect:** when a participant WebSocket connects or disconnects, the server broadcasts a fresh host snapshot so the connected count stays current. Connected count is the number of unique participant IDs with at least one open participant socket (multiple tabs count once; host and Present sockets do not count). It lives only in the in-process registry and is derived from it.
 - **Per-socket sender task + one-item coalescing queue:** each socket has a dedicated sender task and a one-slot "latest snapshot" mailbox. A queued snapshot is replaced **only by a snapshot with the same or a higher `revision`**; a late, older snapshot never overwrites a newer unsent one (the client-side revision guard also ignores stale revisions, but the server keeps the mailbox correct). Older snapshots can never accumulate or delay newer state. Each send has a timeout; a socket that remains slow is disconnected.
@@ -321,6 +340,7 @@ Server-side block config validation:
 - `welcome`: title (1–80), body optional (≤300)
 - `content`: title optional (≤80), body optional (≤1000), image_url optional (http(s) URL, ≤500)
 - `poll`: question (1–200), 2–8 options (each 1–100 chars, non-empty, unique), single-choice only
+- `emoji_battle`: optional `title` (≤80), `emojis` exactly two distinct non-empty strings (each trimmed, 1–16 chars, no control characters); side `0`/`1` maps to `emojis[0]`/`emojis[1]`
 
 ### Sessions (host cookie)
 
@@ -330,7 +350,7 @@ Server-side block config validation:
 | GET | `/sessions?status=` | host's sessions (including those of soft-deleted experiences), recent first; each includes stored `experience_title` |
 | GET | `/sessions/{id}` | host projection |
 | GET | `/sessions/{id}/present` | host-authenticated; returns join URL/code (also embedded in public projection) |
-| POST | `/sessions/{id}/control` | `{action}` where action ∈ `next`, `previous`, `open`, `close`, `reveal`, `pause`, `resume`, `end`; returns updated host state |
+| POST | `/sessions/{id}/control` | `{action}` where action ∈ `next`, `previous`, `open`, `close`, `reveal`, `pause`, `resume`, `end`; returns updated host state. For a current `emoji_battle`, `open` on `open` starts the round (`ready`), `reveal` finalizes early, `next`/`previous`/`end` finalize, `close` is rejected. |
 
 ### Participant (participant cookie; no account)
 
@@ -339,6 +359,8 @@ Server-side block config validation:
 | POST | `/join` | `{code, display_name}` → see rejoin rules below. `iep_participant` cookie: HttpOnly, SameSite=Lax, Secure in prod, Path=/, 12 h. |
 | GET | `/participant/me` | resolves cookie → participant + session + public state (for refresh/recovery; also works for an ended session). 401 if no valid cookie. |
 | POST | `/participant/responses` | `{block_id, answer, idempotency_key}`; see order below |
+| POST | `/participant/emoji-battle/side` | `{block_id, side}` (side 0/1); choose/lock side while current battle is `pending`/`open`; returns updated participant state. 409 `side_locked` for a different side, `side_selection_closed` outside `pending`/`open`, `block_not_active`, session-state codes; 422 invalid side. |
+| POST | `/participant/emoji-battle/total` | `{block_id, total}` (non-negative integer running total); accepted only while session `live`, battle current, state `active` (including 1 s grace), side chosen. Returns `{accepted_total, side, phase, remaining_ms, ...}`. 409 `side_not_chosen`, `battle_not_active`, `battle_finalized`, `block_not_active`, session-state codes; 422 invalid total. No 429 path. |
 
 **Join / rejoin rules:**
 1. **Resolve the code:** join-code lookup must still find an ended session. Because a code may be reused after a session ends (unique only among non-ended sessions), lookup resolves a non-ended (`lobby`/`live`/`paused`) session with that code **first**. If there is none, it uses the **most recently ended session with that code (`ended_at DESC`)**.
@@ -384,6 +406,7 @@ Participant routes take no `session_id` from the client: the server derives the 
 8. `close` stops voting without revealing; `next` also closes an open poll while moving on. Moving back to a closed poll shows it closed; **Reopen poll** deliberately reopens it (existing votes kept, no second votes). `reveal` (from open or closed) shows the distribution on all phones and Present while it remains the current block.
 9. `next` to another block → public screens follow the new block and no longer show the revealed poll's results.
 10. `end` → participants see ended state; session remains in dashboard recent sessions even if the experience is later deleted.
+11. `emoji_battle`: `next` to the battle auto-opens it (`open`); phones show the two emoji sides and can choose/lock a side. Host presses **Start battle** (`open` on the current `open` battle) → 3 s get-ready (`ready`) → 20 s active round + 1 s grace (`active`/`grace`) → auto-finalized with the winning side or a tie (including 0–0). Host may `reveal` early, `pause`/`resume` (freezes/extends the timer), or `next`/`previous`/`end` (finalizes the battle).
 
 ### Participant
 1. Open `/s/{code}` or `/join` → code + display name → join.
@@ -393,6 +416,7 @@ Participant routes take no `session_id` from the client: the server derives the 
 5. After submitting, the live results chart appears for that participant and updates as votes arrive, even before reveal (closed/reopened too); non-voters see only "N votes in" and no distribution. Current poll `revealed` → results chart appears for everyone; when the host moves to another block, the screen follows the new block and results disappear.
 6. Refresh → `GET /participant/me` restores everything from the cookie, including for an ended session (even though `/join` returns 409 `session_ended`) and live results if this participant already voted.
 7. Network drop → WebSocket reconnects → fresh snapshot shows the vote as already recorded, live results for that voter, and the current block.
+8. `emoji_battle`: while the battle is current and `open`, the participant picks one of the two emoji sides (locked once chosen). When the host starts the battle, the phone counts down the 3 s get-ready and 20 s round from the server's `remaining_ms`; while `active`/`grace` it sends its running total every 500 ms. The server accepts the highest total capped by active time and returns the accepted total; the phone renders server totals and state. Refresh/reconnect restores side and accepted total. After finalisation the phone shows the winning side or a tie.
 
 ### Reliability guarantees
 - Commit-before-ack: the 201/replay response and broadcasts happen only after the transaction commits; vote confirmation is the HTTP response.
@@ -419,6 +443,8 @@ Busy handling: on `OperationalError` containing `busy`/`locked`, rollback, back 
 M0 proves the mechanism with tests: two concurrent write transactions queue/retry without error or interleaving, only one `BEGIN IMMEDIATE` per transaction, and a write held open makes the second writer wait up to `busy_timeout` and then retry per policy.
 
 Simultaneous votes from different participants: serialized by the session lock, each commits in its own transaction. Double-submit from one participant: serialized; second request resolves via the idempotency/existing checks. Correctness rests on DB unique constraints (not the lock), so it survives a future multi-process move.
+
+**`emoji_battle` totals:** running-total requests do **not** open a DB write transaction. The battle coordinator serializes per-participant updates in memory (one asyncio lock per battle), applies `max(previous, reported)` capped by active elapsed time, and returns the accepted total. Every 250 ms a flusher takes the dirty totals, persists them in one `write_tx` transaction (bumping `sessions.revision` once), builds snapshots and broadcasts once per session. Before finalisation (timer or early reveal/advance/end) the coordinator flushes all dirty totals in the same transaction that writes the final result and block state, so saved totals always match accepted totals. Side selection and battle lifecycle transitions use the normal `write_tx` path. Overdue rounds are recovered on startup and lazily on requests; the scheduler uses an injectable clock for tests.
 
 ---
 
@@ -449,7 +475,8 @@ Simultaneous votes from different participants: serialized by the session lock, 
   - *Control room* — host projection: large participant count + connected count, active block, contextual primary action (pending poll: **Open poll**; open poll: Close / Reveal; closed poll: **Reopen poll** / Reveal), next/previous, pause, end, live tally, link to Present.
   - *Present* — public projection at projector scale: a full-screen current-block stage tinted by block type (welcome coral, content soft blue, poll green) with large typography, a brief block-change transition, and compact persistent join code/QR chrome; ladder-free lobby hero with huge join code and large QR; results chart only while a revealed poll is current with animated bars; a current pending poll shows its question and "Waiting for the poll to open" (no options).
   - *Participant* — mobile-first full-screen block stage tinted by block type with large text, ≥48 px tap targets, clear submitted state, works from 320 px width; brief block-change transition; no navigation controls; a pending poll shows "Waiting for the poll to open" with the question and no options; animated live/revealed result bars.
-- Accessibility: focus rings, contrast ≥ 4.5:1, reduced-motion respected (no block transition, vote-pop or bar animation under `prefers-reduced-motion`), keyboard-accessible reorder.
+  - *`emoji_battle` (UI later)* — battle block colour distinct from poll; phones show the two emoji sides, side choice/lock, server-driven get-ready and round countdown, large tap button(s) with immediate local feedback while server totals remain authoritative, and final winner/tie result. **The tap button must prevent zoom, text selection and long-press context menus** (touch-action, user-select, contextmenu handling). Present shows the two emoji sides, live per-side totals and the final result. Reduced-motion disables battle transitions/pulses.
+- Accessibility: focus rings, contrast ≥ 4.5:1, reduced-motion respected (no block transition, vote-pop, battle pulse or bar animation under `prefers-reduced-motion`), keyboard-accessible reorder.
 
 ---
 
@@ -459,7 +486,7 @@ Simultaneous votes from different participants: serialized by the session lock, 
 - Config `ALLOWED_ORIGINS` (comma-separated env list) must include the browser origins used for WebSockets, e.g. `http://localhost:5173,http://192.168.1.20:5173`. README documents how to set it; no wildcard.
 - Vite dev server binds `host: true` (0.0.0.0); uvicorn binds `--host 0.0.0.0`; Vite proxies `/api` and `/ws` so pages, API, cookies and WebSockets are all same-origin (the browser's Origin is the Vite origin).
 - `COOKIE_SECURE=false` in dev (HTTP on LAN), `true` in production.
-- `crypto.randomUUID` is unavailable in insecure contexts, so client-side IDs (idempotency keys, `emoji_battle` batch IDs) use `nanoid` (or UUID v4 built on `crypto.getRandomValues`).
+- `crypto.randomUUID` is unavailable in insecure contexts, so client-side IDs (poll response idempotency keys) use `nanoid` (or UUID v4 built on `crypto.getRandomValues`). `emoji_battle` running totals carry no client-generated IDs.
 - README documents the Windows Firewall prompt to allow Node/Python on private networks.
 
 ---
@@ -475,30 +502,70 @@ Simultaneous votes from different participants: serialized by the session lock, 
 | **M4** | Poll voting + reveal | `/participant/me`, `/participant/responses` with exact idempotency order + constraints (**vote on pending poll → 409 `block_not_open`**), live host tally, reveal, Present results only while revealed poll is current, participant live results only after their own vote (or reveal), participant mobile UI incl. **"Waiting for the poll to open"** state and host **Open poll** step | Two participants join, the poll arrives pending with phones showing "Waiting for the poll to open" and no options; host presses **Open poll** (`open`); two participants vote; host tally updates live; each voter sees live results after voting while non-voters and Present never receive distribution before reveal; Present stops showing results after the host advances; retry after close/reopen/reveal returns stored vote (200); different key returns 409 `already_submitted`; after reopen existing voters still rejected, new voters can vote |
 | **M5** | Polish + hardening + QA | Ended states, dashboard recent sessions (incl. soft-deleted experiences' ended sessions), paused/ended UI, loading/empty/error states, in-memory limiter, reduced motion, CSP, focused test suite, manual two-phone LAN QA, demo script | Scripted full journey passes as automated e2e test; manual two-device run via LAN URL succeeds; DoD checklist (blueprint §12) met for slice scope |
 
-*After M4 (specified in §15):* `emoji_battle`. *Later:* quiz block + scoring + leaderboard → session summary + CSV export → image uploads → Q&A / word cloud / timer → outbox + Redis + Postgres + multi-instance + load tests → version history if needed.
+*After M4 (specified in §15):* `emoji_battle` backend in six small steps — (1) PLAN/docs, (2) migration/models for battle round timing/final result and per-participant `(side, total)`, (3) block type/config/snapshot validation, (4) pure lifecycle/timer/scheduler with injectable clock and overdue recovery, (5) side + running-total service/API with in-memory totals and 250 ms dirty flush, (6) host/public/participant projections, grouped realtime broadcasts and the 50-player/20-second load test. UI follows later. *Later:* quiz block + scoring + leaderboard → session summary + CSV export → image uploads → Q&A / word cloud / timer → outbox + Redis + Postgres + multi-instance + load tests → version history if needed.
 
 ---
 
 ## 15. Post-M4 feature: `emoji_battle`
 
-**Not part of the initial vertical slice, M0–M5 acceptance criteria, or single-choice poll criteria.** Built after M4 with its own tap and tally flow.
+**Not part of the initial vertical slice, M0–M5 acceptance criteria, or single-choice poll criteria.** Built after M4 as a separate block type with its own tap/total flow. Backend steps 1–6 are implemented first; the Participant/Present UI follows later.
 
-- **Block type:** `emoji_battle` (separate from `poll`; `poll` remains exactly one vote per participant).
-- **Unlimited voting is exclusive to `emoji_battle` after M4.** Do not add a vote-mode field to `poll` or implement unlimited voting for polls; polls have no mode toggle and stay single-vote. Unlimited voting (repeat taps/submissions over time) belongs only to this post-M4 `emoji_battle` feature.
-- **Participation:** participants can tap repeatedly over time (e.g. repeatedly tapping emoji/option buttons).
-- **Client batching:** taps are flushed **every 1 second (1000 ms) or at 20 taps**, whichever comes first. Each batch carries a client-generated batch **ID** (`nanoid`). (Flushing every 250 ms would mean up to 4 writes per second per person, ~400 writes/sec with 100 people tapping; a 1 s flush interval keeps write load around 1 per second per active participant while the 20-tap maximum still bounds batch size.)
-- **Retries:** retrying a batch with the same ID returns its prior result and does not count the taps again. The client retains a batch it could not deliver and retries it; batches are processed in order per participant.
-- **Durability:** accepted batch IDs and aggregate counts are stored durably in the database (e.g. `emoji_battle_batches` unique on `(participant_id, block_id, batch_id)` plus `emoji_battle_tallies` per `(session_id, block_id, option_id)`), written in one transaction with the revision bump.
-- **Rate limit (start values):** per-participant token bucket of **20 taps burst, refilling at 10 taps per second**. If a batch exceeds the available allowance, return a retryable 429 (`code: "tap_rate_limited"`, `details.retry_after_ms`); the client keeps that batch and retries it after the delay.
-- **Broadcast throttling:** public tally broadcasts at most once per second per battle; the client may animate taps immediately while the server tally remains authoritative. Host projection may update at the same throttled cadence.
-- **Identity caveat:** clearing cookies or using another browser creates a new anonymous identity, so the per-participant limit is a casual anti-spam measure, not strong abuse prevention. Document as an accepted limitation of this feature.
+### Block type and config
 
-**Tests required for `emoji_battle`:**
-- duplicate batch retries return the prior result and do not double-count
-- rate limits: burst of 20 allowed, refill at 10/s, excess returns retryable 429, retry after delay succeeds
-- client retains and retries a rate-limited batch without losing or duplicating taps
-- concurrent batches (same participant and different participants) serialize without lost counts or duplicate acceptance
-- public tally broadcasts throttled to at most once per second
+- **Block type:** `emoji_battle` (separate from `poll`; `poll` remains exactly one vote per participant, single-choice only, with no vote-mode field).
+- **Config (authoring time, frozen into the published snapshot):**
+  - `title` — optional string, trimmed, ≤80 chars.
+  - `emojis` — exactly two distinct non-empty emoji strings (each trimmed, 1–16 characters, no control characters). Side `0` uses `emojis[0]`, side `1` uses `emojis[1]`.
+- **Unlimited tapping is exclusive to `emoji_battle`.** No other block type accepts repeat totals.
+
+### Lifecycle and timer
+
+- **Block states:** `pending → open → ready → active → finalized`.
+  - `pending`: not current (unvisited).
+  - `open`: current, side selection open, waiting for the host to start the round. A pending battle **auto-opens on arrival** (like display blocks).
+  - `ready`: 3-second get-ready phase.
+  - `active`: 20-second tapping round followed by a 1-second grace window for accepting in-flight totals. The block state stays `active` through both; the projection exposes `phase = "active"` during the round and `phase = "grace"` during the grace window.
+  - `finalized`: result frozen (terminal for the battle).
+- **Start:** host action `open` on a current `open` battle starts the round (`open → ready`). (For polls, `open` on an open poll remains 409 `already_open`.)
+- **Automatic transitions:** `ready → active` after 3 s; `active → grace` after 20 s; `grace → finalized` after 1 s. The server is authoritative; a scheduler wakes at deadlines and overdue rounds are recovered on startup and on any request touching the session.
+- **Pause/resume:** pausing a live session freezes the current phase's remaining time (deadlines are cleared and remaining ms stored); resuming extends the deadline by the paused duration. Paused time does not count toward the active-time cap.
+- **Early finalisation:** `reveal` on a current battle in `open`/`ready`/`active` finalizes it immediately; `next`/`previous` leaving a battle finalizes it; `end` finalizes it before ending the session. `close` is not valid for a battle.
+- **Ties:** the side with the higher final total wins; equal totals (including 0–0) produce no single winner (`winner_side = null`).
+- **Side choice:** a participant may choose side `0` or `1` while the session is `live`, the battle is current, and its state is `pending` or `open`. Once chosen, the side is locked (choosing the same side again is idempotent; choosing the other side is 409 `side_locked`). Side choice is stored in `emoji_battle_participants`.
+- **Totals:** each phone sends its **running total for the round every 500 ms** (not batches, no batch IDs). The server keeps only the highest accepted total per participant, capped at `20 + 15 × active_seconds_elapsed` (floor of elapsed active seconds, excluding paused time). A lower reported total never decreases the accepted total; a higher reported total is capped. Totals are accepted only while the session is `live`, the battle is current, its state is `active` (including the 1-second grace window), and the participant has chosen a side. There is **no batch table, token bucket, or 429 tap path**.
+- **In-memory totals and persistence:** accepted totals live in memory per `(session_id, block_id, participant_id)` and are returned immediately in the HTTP response. Every **250 ms**, if any total changed, the coordinator persists the dirty totals in one transaction, bumps `sessions.revision` once, builds snapshots and broadcasts once per session. Totals are also flushed before finalisation. There is **no DB write per tap request**. Snapshots overlay in-memory totals on persisted rows so refresh/reconnect restores the latest accepted side and total.
+- **Refresh/reconnect:** `GET /participant/me`, join/rejoin, and WebSocket snapshots restore the participant's side and accepted total for the current battle (from memory overlaid on the persisted row).
+- **Public live scores:** the shared public projection (Present and phones) includes live per-side totals and participant counts during `open`/`ready`/`active`/`grace` and the final result (including tie) when `finalized`. The host projection additionally includes per-participant side/total rows for the current battle. A participant's own snapshot includes `own_side` and `own_total`.
+- **Identity caveat:** clearing cookies or using another browser creates a new anonymous identity, so per-participant limits are a casual anti-spam measure, not strong abuse prevention. Document as an accepted limitation.
+
+### Data model additions
+
+- `session_blocks.type` CHECK adds `emoji_battle`; `session_blocks.state` CHECK adds `ready`, `active`, `finalized`.
+- `emoji_battle_rounds`: `session_id`, `block_id` (composite PK, FK → `session_blocks`), `ready_ends_at`, `active_started_at`, `active_ends_at`, `grace_ends_at`, `active_elapsed_ms` (accumulated active ms before the current active segment), `paused_phase`, `paused_remaining_ms`, `finalized_at`, `winner_side` (nullable 0/1), `final_total_0`, `final_total_1`. All timestamps UTC ISO; null when not applicable.
+- `emoji_battle_participants`: `session_id`, `block_id`, `participant_id` (composite PK; FK → `session_blocks` and `participants`), `side` (0/1), `total` (int ≥ 0), `updated_at`. One row per participant per battle; unique `(session_id, block_id, participant_id)`.
+
+### API additions
+
+- `POST /api/v1/participant/emoji-battle/side` — `{block_id, side}`; participant cookie; returns the participant's updated snapshot. Errors: 409 `block_not_active`, `session_paused`/`session_ended`/`session_not_live`, `side_selection_closed`, `side_locked`; 422 invalid side.
+- `POST /api/v1/participant/emoji-battle/total` — `{block_id, total}`; participant cookie; `total` non-negative integer; returns `{accepted_total, side, phase, remaining_ms, ...}`. Errors: 409 `block_not_active`, `session_paused`/`session_ended`/`session_not_live`, `side_not_chosen`, `battle_not_active`, `battle_finalized`; 422 invalid total.
+- Host control: `open` on a current `open` battle starts the round; `reveal` finalizes early; `next`/`previous`/`end` finalize as above. `close` on a battle → 409 `invalid_action`.
+- Projections: battle block public fields include `title`, `emojis`, `state`, `phase`, `remaining_ms`, `totals` (`[total0, total1]`), `participant_counts` (`[count0, count1]`), `winner_side` (when finalized), and for an identified participant `own_side`/`own_total`. `remaining_ms` is server-computed from the current phase deadline (0 when finalized; null when `open`/`pending`).
+
+### Tests required for `emoji_battle`
+
+- config validation: exactly two distinct non-empty emojis, optional title, snapshot freeze.
+- state machine: `pending → open` on arrival; `open → ready` on `open`; automatic `ready → active → grace → finalized`; pause/resume freezes/extends deadlines; early `reveal`, `next`/`previous`, `end` finalize; ties including 0–0; `close` rejected.
+- running totals: max accepted total per participant, cap `20 + 15 × active seconds`, lower totals ignored, cap grows with active time and excludes paused time, grace window accepts totals for 1 s after active time ends, totals rejected outside active/grace or when paused/ended/not current/no side.
+- side selection: allowed while current `pending`/`open`, locked once chosen, same side idempotent, other side 409, refresh/reconnect restores side and total.
+- persistence/broadcast: no DB write per total request; dirty totals flushed every 250 ms with one revision bump and one grouped broadcast per session; flush before finalization; saved totals match accepted totals.
+- concurrency: concurrent totals from the same and different participants serialize without lost updates; **50 players tapping for 20 seconds with WebSockets open, saved totals match accepted totals**.
+- realtime: host/public/participant projections include battle fields; public live scores; participant `own_side`/`own_total`; reconnect snapshot restores state; timer transitions broadcast.
+
+### Later UI notes (not implemented in backend steps 1–6)
+
+- The tap button must prevent zoom, text selection and long-press context menus (e.g. `touch-action: manipulation`, `user-select: none`, context-menu suppression).
+- Phones count down from the server's `remaining_ms`; local taps animate immediately while server totals remain authoritative.
+- Reduced-motion disables battle transitions/pulses.
 
 ---
 
@@ -512,7 +579,7 @@ Simultaneous votes from different participants: serialized by the session lock, 
 | End-to-end | One scripted journey: signup → create → publish → launch → join ×2 → activate (checks block-colour stages and default block/bar animations) → advance to poll (arrives **pending**, public state shows question with no options / "Waiting for the poll to open") → verify vote on pending returns 409 `block_not_open` → host **Open poll** → vote → duplicate submit → close → reopen → verify no second vote → reveal (checks Present honours `prefers-reduced-motion` by disabling motion) → advance → end, over HTTP + WS |
 | Manual | Two phones (or phone + laptop) on LAN: join via QR, advance to the pending poll and see "Waiting for the poll to open", host Opens poll, vote (voter sees live results; non-voter/Present do not), refresh mid-poll, close, Reopen poll, reveal, advance away, network toggle |
 
-Out of scope for the slice: 500-participant load tests, instance-failure tests, extensive security matrices. `emoji_battle` tests are listed in §15 and run with that feature.
+Out of scope for the slice: 500-participant load tests, instance-failure tests, extensive security matrices. `emoji_battle` tests are listed in §15 and run with that feature (including the required 50-player/20-second load test with WebSockets open).
 
 ---
 
@@ -523,7 +590,8 @@ Out of scope for the slice: 500-participant load tests, instance-failure tests, 
 - **Single process only.** In-memory WS registry, derived connected count, in-memory rate limits (reset on restart), and per-session asyncio locks don't extend to multiple instances; moving out requires Redis pub/sub + outbox (blueprint path).
 - **No event replay/version history.** Reconnect recovery is snapshot-based; republishing overwrites the single published snapshot for future sessions.
 - **Dev LAN runs over plain HTTP**, so cookies are non-Secure in dev only.
-- **`emoji_battle` per-participant limits are casual anti-spam**, not abuse-proof (cookie identity).
+- **`emoji_battle` per-participant limits are casual anti-spam**, not abuse-proof (cookie identity). Accepted totals are held in memory and flushed every 250 ms (and before finalisation); a hard process crash can lose at most the last unflushed 250 ms of totals, while the final saved result is always flushed before finalisation.
+- **`emoji_battle` UI is not built yet** — backend steps 1–6 only; the tap button touch/zoom/selection/long-press protections and reduced-motion battle UI are documented for the later UI step.
 
 ---
 

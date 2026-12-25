@@ -2,7 +2,7 @@
 
 A live-session platform: hosts build reusable experiences from **welcome**, **content**, and **poll** blocks, participants join with a short code on their phones, and everyone follows along as results are revealed.
 
-> **Status: M4 complete — live voting and results (pre-M5).** The product name is still a placeholder (“Experience Platform” in the UI). This repository contains the M0 foundations, M1 host auth + experiences dashboard, M2 block editing/publishing/preview, M3 session launch, join/rejoin, control room, Present screen, participant screen, and WebSocket snapshots, and M4 single-choice poll voting with idempotent response submission, per-participant vote acknowledgement, host live tallies from real responses, live results on a participant's own screen only after they vote, and host-controlled reveal on Present and participant screens, with full-screen block-focused Participant and Present stages, per-block colour, short transitions, animated result bars and reduced-motion support. M5 polish/hardening (including rate limiting) and post-M4 `emoji_battle` are not built (see [`PLAN.md`](./PLAN.md), Revision 3.4).
+> **Status: M4 complete — live voting and results (pre-M5); post-M4 `emoji_battle` backend in progress.** The product name is still a placeholder (“Experience Platform” in the UI). This repository contains the M0 foundations, M1 host auth + experiences dashboard, M2 block editing/publishing/preview, M3 session launch, join/rejoin, control room, Present screen, participant screen, and WebSocket snapshots, and M4 single-choice poll voting with idempotent response submission, per-participant vote acknowledgement, host live tallies from real responses, live results on a participant's own screen only after they vote, and host-controlled reveal on Present and participant screens, with full-screen block-focused Participant and Present stages, per-block colour, short transitions, animated result bars and reduced-motion support. The revised `emoji_battle` backend (3 s get-ready + 20 s round + 1 s grace, 500 ms running totals, in-memory totals flushed every 250 ms, side join/lock, auto-finalisation) is being built in backend steps 1–6; its UI and M5 polish/hardening (including rate limiting) are not built yet (see [`PLAN.md`](./PLAN.md), Revision 3.5).
 
 ---
 
@@ -33,7 +33,7 @@ A live-session platform: hosts build reusable experiences from **welcome**, **co
 
 ### M4 boundary
 
-M4 keeps polls **single-choice and single-vote per participant**: there is no vote-mode field, no unlimited voting, and `emoji_battle` (post-M4, PLAN.md §15) is not implemented. Still not built (M5 polish/hardening/QA): rate limiting, CSP, manual two-phone LAN QA, and other hardening/polish items. The join code shown on the landing page is still a static visual preview.
+M4 keeps polls **single-choice and single-vote per participant**: there is no vote-mode field and no unlimited voting. `emoji_battle` is a separate post-M4 block type (PLAN.md §15); its backend is implemented in steps 1–6, while its Participant/Present UI is not built yet. Still not built (M5 polish/hardening/QA): rate limiting, CSP, manual two-phone LAN QA, and other hardening/polish items. The join code shown on the landing page is still a static visual preview.
 
 ---
 
