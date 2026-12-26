@@ -4,6 +4,8 @@ import { nanoid } from 'nanoid';
 import { ApiError, type SubmitResponseInput, type SubmitResponseResult } from '../lib/api';
 import { isVoteRetryable, voteErrorMessage } from '../lib/sessionUi';
 
+const OPTION_TILE_COLORS = ['#FFD23F', '#35D0FF', '#FF5C8A', '#8CF26B'] as const;
+
 interface PollVoteFormProps {
   blockId: string;
   options: string[];
@@ -94,11 +96,14 @@ export function PollVoteForm({
         <div className="mt-3 space-y-3">
           {options.map((option, index) => {
             const checked = selected === option;
+            const tileColor =
+              OPTION_TILE_COLORS[index % OPTION_TILE_COLORS.length] ?? OPTION_TILE_COLORS[0];
             return (
               <label
                 key={`${index}-${option}`}
-                className={`flex min-h-16 cursor-pointer items-center gap-3 rounded-card border-2 px-4 py-3.5 text-lg font-semibold text-ink shadow-soft transition-colors duration-150 ${
-                  checked ? 'border-green bg-green-soft' : 'border-line bg-surface'
+                style={{ backgroundColor: tileColor }}
+                className={`flex min-h-24 cursor-pointer items-center gap-3 rounded-card border-2 px-5 py-4 text-xl font-bold text-[#15102B] shadow-soft motion-safe:transition-transform motion-safe:duration-150 motion-safe:ease-out motion-safe:active:translate-y-0.5 motion-safe:active:scale-[0.97] motion-reduce:transition-none active:brightness-95 sm:min-h-28 sm:text-2xl ${
+                  checked ? 'border-[#15102B] ring-4 ring-white/80' : 'border-transparent'
                 }`}
               >
                 <input
@@ -111,11 +116,11 @@ export function PollVoteForm({
                     setError(null);
                     setRetryable(false);
                   }}
-                  className="h-5 w-5 shrink-0 accent-green sm:h-6 sm:w-6"
+                  className="h-5 w-5 shrink-0 accent-[#15102B] sm:h-6 sm:w-6"
                 />
                 <span
                   aria-hidden="true"
-                  className="grid h-9 w-9 shrink-0 place-items-center rounded-pill bg-green-soft text-base font-extrabold text-green-ink"
+                  className="grid h-10 w-10 shrink-0 place-items-center rounded-pill bg-black/10 text-base font-extrabold text-[#15102B] sm:h-11 sm:w-11 sm:text-lg"
                 >
                   {String.fromCharCode(65 + index)}
                 </span>
