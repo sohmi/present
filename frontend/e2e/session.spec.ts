@@ -195,7 +195,7 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
     await expect(view.getByTestId('session-status')).toHaveText('Live');
     await expect(view.getByRole('heading', { level: 2, name: 'Welcome' })).toBeVisible();
     await expect(view.getByText('Waiting for the host to start')).toHaveCount(0);
-    await expect(view.locator('[data-block-type="welcome"]')).toHaveClass(/bg-primary-soft/);
+    await expect(view.locator('[data-block-type="welcome"]')).toHaveClass(/bg-\[#15102B\]/);
     await expect(view.locator('[data-block-type="welcome"]')).toHaveClass(/block-enter/);
   }
   expect(
@@ -214,7 +214,7 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   for (const view of [presentPage, phoneA, phoneB]) {
     await expect(view.getByRole('heading', { level: 2, name: 'New poll' })).toBeVisible();
     await expect(view.locator('[data-block-state="pending"]')).toBeVisible();
-    await expect(view.locator('[data-block-type="poll"]')).toHaveClass(/bg-green-soft/);
+    await expect(view.locator('[data-block-type="poll"]')).toHaveClass(/bg-\[#15102B\]/);
     await expect(view.getByTestId('poll-waiting')).toContainText('Waiting for the poll to open');
     await expect(view.getByRole('list', { name: 'Poll options' })).toHaveCount(0);
     await expect(view.getByText('Option 1')).toHaveCount(0);
@@ -526,7 +526,7 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   await expect(page.getByRole('button', { name: 'Next block' })).toBeDisabled();
   for (const view of [presentPage, phoneA, phoneB]) {
     await expect(view.getByRole('heading', { level: 2, name: 'Content' })).toBeVisible();
-    await expect(view.locator('[data-block-type="content"]')).toHaveClass(/bg-sky-soft/);
+    await expect(view.locator('[data-block-type="content"]')).toHaveClass(/bg-\[#15102B\]/);
     await expect(view.getByTestId('poll-results')).toHaveCount(0);
     await expect(view.getByTestId('poll-bars')).toHaveCount(0);
     await expect(view.getByText('Results are in')).toHaveCount(0);
