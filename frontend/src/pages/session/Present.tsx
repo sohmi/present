@@ -94,26 +94,35 @@ export function Present() {
 
   const lobby = status === 'lobby';
   const showHeaderJoin = !lobby;
+  const onDarkStage = status !== 'ended' && !lobby && Boolean(currentBlock);
   const backgroundClass =
     state?.status === 'ended'
-      ? 'bg-neutral-soft'
+      ? 'bg-neutral-soft text-ink'
       : lobby
-        ? 'bg-sky-soft'
+        ? 'bg-sky-soft text-ink'
         : currentBlock
           ? blockStageClass[currentBlock.type]
-          : 'bg-cream';
+          : 'bg-cream text-ink';
 
   return (
-    <div className={`flex min-h-dvh flex-col text-ink ${backgroundClass}`}>
+    <div className={`flex min-h-dvh flex-col ${backgroundClass}`}>
       <header className="relative z-20 flex shrink-0 flex-wrap items-center justify-between gap-3 px-5 py-3 sm:px-8">
         <div className="flex flex-wrap items-center gap-3">
-          <p className="text-xs font-bold uppercase tracking-[0.18em] text-ink-muted">
+          <p
+            className={`text-xs font-bold uppercase tracking-[0.18em] ${
+              onDarkStage ? 'text-white/70' : 'text-ink-muted'
+            }`}
+          >
             Present screen
           </p>
           {status ? <SessionStatusBadge status={status} /> : null}
           <Link
             to={`/sessions/${encodeURIComponent(sessionId)}/control`}
-            className="rounded-pill px-3 py-2 text-sm font-semibold text-ink-muted transition-colors duration-150 hover:bg-surface hover:text-ink"
+            className={`rounded-pill px-3 py-2 text-sm font-semibold transition-colors duration-150 ${
+              onDarkStage
+                ? 'text-white/70 hover:bg-white/10 hover:text-white'
+                : 'text-ink-muted hover:bg-surface hover:text-ink'
+            }`}
           >
             Back to control room
           </Link>
@@ -122,7 +131,7 @@ export function Present() {
         {showHeaderJoin ? (
           <aside
             aria-label="Join this session"
-            className="flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-2 shadow-soft"
+            className="flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-2 text-ink shadow-soft"
           >
             <div className="text-right">
               <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-sky-ink">

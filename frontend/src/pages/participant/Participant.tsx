@@ -208,28 +208,40 @@ export function Participant() {
     void participantQuery.refetch();
   };
 
+  const onDarkStage =
+    state.status !== 'ended' && state.status !== 'lobby' && currentBlock !== null;
   const backgroundClass =
     state.status === 'ended'
-      ? 'bg-neutral-soft'
+      ? 'bg-neutral-soft text-ink'
       : state.status === 'lobby'
-        ? 'bg-sky-soft'
+        ? 'bg-sky-soft text-ink'
         : currentBlock
           ? blockStageClass[currentBlock.type]
           : state.status === 'paused'
-            ? 'bg-sunflower-soft'
-            : 'bg-cream';
+            ? 'bg-sunflower-soft text-ink'
+            : 'bg-cream text-ink';
 
   return (
-    <div className={`flex min-h-dvh flex-col text-ink ${backgroundClass}`}>
+    <div className={`flex min-h-dvh flex-col ${backgroundClass}`}>
       <header className="relative z-20 flex shrink-0 items-center justify-between gap-3 px-4 py-3 sm:px-8">
         <div className="min-w-0">
-          <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-ink-muted">
+          <p
+            className={`text-[11px] font-bold uppercase tracking-[0.16em] ${
+              onDarkStage ? 'text-white/70' : 'text-ink-muted'
+            }`}
+          >
             Participant
           </p>
           <p className="truncate font-display text-base font-bold sm:text-lg">
             {participant.display_name}
           </p>
-          <p className="truncate text-xs font-semibold text-ink-muted">{state.experience_title}</p>
+          <p
+            className={`truncate text-xs font-semibold ${
+              onDarkStage ? 'text-white/70' : 'text-ink-muted'
+            }`}
+          >
+            {state.experience_title}
+          </p>
         </div>
         <SessionStatusBadge status={state.status} />
       </header>

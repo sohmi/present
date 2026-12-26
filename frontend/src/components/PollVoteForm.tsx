@@ -88,7 +88,7 @@ export function PollVoteForm({
       className="mt-5 space-y-4 sm:mt-6"
     >
       <fieldset disabled={pending}>
-        <legend className="text-sm font-bold uppercase tracking-[0.14em] text-green-ink">
+        <legend className="text-sm font-bold uppercase tracking-[0.14em] text-white/80">
           Choose one answer
         </legend>
         <div className="mt-3 space-y-3">
@@ -97,7 +97,7 @@ export function PollVoteForm({
             return (
               <label
                 key={`${index}-${option}`}
-                className={`flex min-h-16 cursor-pointer items-center gap-3 rounded-card border-2 px-4 py-3.5 text-lg font-semibold shadow-soft transition-colors duration-150 ${
+                className={`flex min-h-16 cursor-pointer items-center gap-3 rounded-card border-2 px-4 py-3.5 text-lg font-semibold text-ink shadow-soft transition-colors duration-150 ${
                   checked ? 'border-green bg-green-soft' : 'border-line bg-surface'
                 }`}
               >

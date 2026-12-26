@@ -1,22 +1,22 @@
 import type { BlockType } from './blocks';
 
-/** Consistent block colours used by the full-screen Present and Participant stages. */
+/** Consistent dark stage colours used by the full-screen Present and Participant stages. */
 export const blockStageClass: Record<BlockType, string> = {
-  welcome: 'bg-primary-soft',
-  content: 'bg-sky-soft',
-  poll: 'bg-green-soft',
+  welcome: 'bg-[#15102B] text-white',
+  content: 'bg-[#15102B] text-white',
+  poll: 'bg-[#15102B] text-white',
 };
 
 export const blockAccentClass: Record<BlockType, string> = {
-  welcome: 'bg-primary',
-  content: 'bg-sky',
-  poll: 'bg-green',
+  welcome: 'bg-[#FFD23F]',
+  content: 'bg-[#35D0FF]',
+  poll: 'bg-[#FF5C8A]',
 };
 
 export const blockEyebrowClass: Record<BlockType, string> = {
-  welcome: 'text-primary-strong',
-  content: 'text-sky-ink',
-  poll: 'text-green-ink',
+  welcome: 'text-[#FFD23F]',
+  content: 'text-[#35D0FF]',
+  poll: 'text-[#8CF26B]',
 };
 
 export const blockLabel: Record<BlockType, string> = {

@@ -69,8 +69,8 @@ export function PublicBlockCard({
     ? 'mt-4 break-words text-balance font-display text-5xl font-extrabold leading-[0.98] sm:text-7xl lg:text-8xl'
     : 'mt-3 break-words text-balance font-display text-4xl font-extrabold leading-[1.05] sm:text-5xl';
   const bodyClass = present
-    ? 'mt-6 max-w-5xl whitespace-pre-line text-2xl leading-relaxed text-ink-muted sm:text-3xl'
-    : 'mt-4 whitespace-pre-line text-lg leading-relaxed text-ink-muted sm:text-xl';
+    ? 'mt-6 max-w-5xl whitespace-pre-line text-2xl leading-relaxed text-white/80 sm:text-3xl'
+    : 'mt-4 whitespace-pre-line text-lg leading-relaxed text-white/80 sm:text-xl';
   const eyebrowClass = present
     ? `text-base font-extrabold uppercase tracking-[0.28em] sm:text-lg ${blockEyebrowClass[block.type]}`
     : `text-sm font-extrabold uppercase tracking-[0.2em] ${blockEyebrowClass[block.type]}`;
@@ -299,8 +299,8 @@ function PollStage({
                       present
                         ? compactPresentOptions
                           ? 'flex items-center gap-2.5 rounded-pill border border-green bg-surface px-4 py-2 text-sm font-bold text-green-ink shadow-soft sm:text-base'
-                          : 'flex min-h-20 items-center gap-4 rounded-lg2 border-2 border-line bg-surface px-6 py-5 text-2xl font-bold shadow-soft sm:text-3xl'
-                        : 'flex min-h-14 items-center gap-3 rounded-card border border-line bg-surface px-4 py-3 text-lg font-semibold shadow-soft'
+                          : 'flex min-h-20 items-center gap-4 rounded-lg2 border-2 border-line bg-surface px-6 py-5 text-2xl font-bold text-ink shadow-soft sm:text-3xl'
+                        : 'flex min-h-14 items-center gap-3 rounded-card border border-line bg-surface px-4 py-3 text-lg font-semibold text-ink shadow-soft'
                     }
                   >
                     <span
@@ -326,8 +326,8 @@ function PollStage({
                 data-testid="submission-count"
                 className={
                   present
-                    ? 'mt-6 font-display text-2xl font-bold text-green-ink sm:text-3xl'
-                    : 'mt-5 font-display text-lg font-bold text-green-ink'
+                    ? 'mt-6 font-display text-2xl font-bold text-[#8CF26B] sm:text-3xl'
+                    : 'mt-5 font-display text-lg font-bold text-[#8CF26B]'
                 }
               >
                 {submissionCount} {submissionCount === 1 ? 'vote' : 'votes'} in
@@ -340,8 +340,8 @@ function PollStage({
                 data-testid="poll-results"
                 className={
                   present
-                    ? 'mt-6 rounded-lg2 border-2 border-green bg-surface p-6 shadow-card sm:p-8'
-                    : 'mt-5 rounded-card border-2 border-green bg-surface p-4 shadow-soft sm:p-5'
+                    ? 'mt-6 rounded-lg2 border-2 border-green bg-surface p-6 text-ink shadow-card sm:p-8'
+                    : 'mt-5 rounded-card border-2 border-green bg-surface p-4 text-ink shadow-soft sm:p-5'
                 }
               >
                 <h3
@@ -401,14 +401,14 @@ function PollStage({
           role="status"
           aria-live="assertive"
           data-testid="reveal-countdown"
-          className="absolute inset-0 z-40 grid place-items-center bg-green-soft"
+          className="absolute inset-0 z-40 grid place-items-center bg-[#15102B]"
         >
           <div className="text-center">
             <p
               className={
                 present
-                  ? 'text-lg font-extrabold uppercase tracking-[0.28em] text-green-ink sm:text-2xl'
-                  : 'text-sm font-extrabold uppercase tracking-[0.2em] text-green-ink'
+                  ? 'text-lg font-extrabold uppercase tracking-[0.28em] text-white/80 sm:text-2xl'
+                  : 'text-sm font-extrabold uppercase tracking-[0.2em] text-white/80'
               }
             >
               Results in
@@ -416,7 +416,7 @@ function PollStage({
             <p
               key={countdownStep}
               data-testid="reveal-countdown-number"
-              className={`reveal-count mt-2 font-display font-extrabold leading-none text-green-ink ${
+              className={`reveal-count mt-2 font-display font-extrabold leading-none text-[#FFD23F] ${
                 present ? 'text-[10rem] sm:text-[14rem]' : 'text-[8rem]'
               }`}
             >

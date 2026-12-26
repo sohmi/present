@@ -104,7 +104,8 @@ describe('Present screen', () => {
     expect(screen.getByTestId('session-status')).toHaveTextContent('Live');
     expect(document.querySelector('[data-block-type="welcome"]')).toHaveClass(
       'block-enter',
-      'bg-primary-soft',
+      'bg-[#15102B]',
+      'text-white',
     );
     expect(screen.queryByText(/Waiting for the host to begin/)).not.toBeInTheDocument();
 
@@ -219,7 +220,8 @@ describe('Present screen', () => {
     expect(screen.getByText('Voting is open')).toBeInTheDocument();
     expect(document.querySelector('[data-block-type="poll"]')).toHaveClass(
       'block-enter',
-      'bg-green-soft',
+      'bg-[#15102B]',
+      'text-white',
     );
     const optionList = screen.getByRole('list', { name: 'Poll options' });
     expect(within(optionList).getByText('Spring')).toBeInTheDocument();
@@ -323,7 +325,8 @@ describe('Present screen', () => {
     expect(screen.getByText('See you next time.')).toBeInTheDocument();
     expect(document.querySelector('[data-block-type="content"]')).toHaveClass(
       'block-enter',
-      'bg-sky-soft',
+      'bg-[#15102B]',
+      'text-white',
     );
     expect(screen.queryByText('Favourite season?')).not.toBeInTheDocument();
     expect(screen.queryByText('Spring')).not.toBeInTheDocument();

@@ -376,7 +376,8 @@ describe('participant session screen', () => {
     expect(screen.getByText('Voting is open')).toBeInTheDocument();
     expect(document.querySelector('[data-block-type="poll"]')).toHaveClass(
       'block-enter',
-      'bg-green-soft',
+      'bg-[#15102B]',
+      'text-white',
     );
     expect(screen.getByRole('group', { name: 'Choose one answer' })).toBeInTheDocument();
     expect(screen.getByRole('radio', { name: 'Spring' })).toBeInTheDocument();
@@ -495,7 +496,8 @@ describe('participant session screen', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Welcome aboard' })).toBeInTheDocument();
     expect(document.querySelector('[data-block-type="welcome"]')).toHaveClass(
       'block-enter',
-      'bg-primary-soft',
+      'bg-[#15102B]',
+      'text-white',
     );
 
     vi.useFakeTimers();
@@ -756,7 +758,8 @@ describe('participant session screen', () => {
     expect(screen.getByRole('heading', { level: 2, name: 'Thanks' })).toBeInTheDocument();
     expect(document.querySelector('[data-block-type="content"]')).toHaveClass(
       'block-enter',
-      'bg-sky-soft',
+      'bg-[#15102B]',
+      'text-white',
     );
     expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
     expect(screen.queryByTestId('poll-bars')).not.toBeInTheDocument();
