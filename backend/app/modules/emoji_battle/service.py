@@ -8,12 +8,15 @@ top of the same round rows.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from app.core.time import utc_now
+from app.core.errors import AppError
+from app.core.time import utc_now, utc_now_iso
 from app.db import read_tx, write_tx
 from app.modules.emoji_battle.lifecycle import (
     BattleRound,
@@ -27,7 +30,200 @@ from app.modules.emoji_battle.lifecycle import (
     round_to_values,
     start_round,
 )
+from app.modules.participants.service import resolve_cookie_participant
+from app.modules.sessions.projections import with_participant_submission
+from app.modules.sessions.snapshots import build_payloads
 from app.schema import emoji_battle_participants, emoji_battle_rounds, session_blocks, sessions
+
+if TYPE_CHECKING:
+    from app.modules.emoji_battle.coordinator import BattleCoordinator
+
+_UNAUTHENTICATED_MESSAGE = "Join a session first."
+
+
+@dataclass(frozen=True)
+class SideMutation:
+    """Outcome of one side choice; the route broadcasts only when requested."""
+
+    session_id: str
+    participant: dict[str, Any]
+    state: dict[str, Any]
+    broadcast: bool
+    host_state: dict[str, Any] | None = None
+    public_state: dict[str, Any] | None = None
+    own_submissions: dict[str, dict[str, Any]] | None = None
+
+
+def _participant_public(row: Any) -> dict[str, Any]:
+    return {
+        "id": str(row["id"]),
+        "display_name": str(row["display_name"]),
+        "joined_at": str(row["joined_at"]),
+    }
+
+
+def _session_status_error(status: str) -> AppError | None:
+    if status == "paused":
+        return AppError(409, "session_paused", "This session is paused.")
+    if status == "ended":
+        return AppError(409, "session_ended", "This session has ended.")
+    if status != "live":
+        return AppError(409, "session_not_live", "This session is not live.")
+    return None
+
+
+async def _resolve_participant_session(
+    engine: AsyncEngine, cookie_token: str | None
+) -> tuple[str, str] | None:
+    async def work(conn: AsyncConnection) -> tuple[str, str] | None:
+        row = await resolve_cookie_participant(conn, cookie_token)
+        if row is None:
+            return None
+        return str(row["id"]), str(row["session_id"])
+
+    return await read_tx(engine, work)
+
+
+async def choose_side(
+    engine: AsyncEngine,
+    *,
+    cookie_token: str | None,
+    block_id: str,
+    side: int,
+    public_app_url: str,
+) -> SideMutation:
+    """Choose/lock a side while the current live battle is pending/open."""
+    resolved = await _resolve_participant_session(engine, cookie_token)
+    if resolved is None:
+        raise AppError(401, "unauthenticated", _UNAUTHENTICATED_MESSAGE)
+    participant_id, session_id = resolved
+
+    async def work(conn: AsyncConnection) -> SideMutation:
+        participant = await resolve_cookie_participant(conn, cookie_token)
+        if (
+            participant is None
+            or str(participant["id"]) != participant_id
+            or str(participant["session_id"]) != session_id
+        ):
+            raise AppError(401, "unauthenticated", _UNAUTHENTICATED_MESSAGE)
+        session_row = (
+            (await conn.execute(select(sessions).where(sessions.c.id == session_id)))
+            .mappings()
+            .one_or_none()
+        )
+        if session_row is None:
+            raise AppError(401, "unauthenticated", _UNAUTHENTICATED_MESSAGE)
+        status_error = _session_status_error(str(session_row["status"]))
+        if status_error is not None:
+            raise status_error
+
+        current_block_id = (
+            None
+            if session_row["current_block_id"] is None
+            else str(session_row["current_block_id"])
+        )
+        block_row = None
+        if current_block_id == block_id:
+            block_row = (
+                (
+                    await conn.execute(
+                        select(session_blocks).where(
+                            session_blocks.c.session_id == session_id,
+                            session_blocks.c.block_id == block_id,
+                        )
+                    )
+                )
+                .mappings()
+                .one_or_none()
+            )
+        if (
+            block_row is None
+            or current_block_id != block_id
+            or str(block_row["type"]) != "emoji_battle"
+        ):
+            raise AppError(409, "block_not_active", "This battle is not the current block.")
+        if str(block_row["state"]) not in {"pending", "open"}:
+            raise AppError(
+                409,
+                "side_selection_closed",
+                "Side selection is closed for this battle.",
+            )
+
+        existing = (
+            (
+                await conn.execute(
+                    select(emoji_battle_participants).where(
+                        emoji_battle_participants.c.session_id == session_id,
+                        emoji_battle_participants.c.block_id == block_id,
+                        emoji_battle_participants.c.participant_id == participant_id,
+                    )
+                )
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if existing is not None:
+            if int(existing["side"]) != side:
+                raise AppError(
+                    409,
+                    "side_locked",
+                    "You have already chosen the other side.",
+                )
+            host_state, public_state, own_submissions = await build_payloads(
+                conn,
+                session_row,
+                public_app_url=public_app_url,
+            )
+            state = with_participant_submission(
+                public_state, host_state, own_submissions.get(participant_id)
+            )
+            return SideMutation(
+                session_id=session_id,
+                participant=_participant_public(participant),
+                state=state,
+                broadcast=False,
+            )
+
+        now = utc_now_iso()
+        await conn.execute(
+            insert(emoji_battle_participants).values(
+                session_id=session_id,
+                block_id=block_id,
+                participant_id=participant_id,
+                side=side,
+                total=0,
+                updated_at=now,
+            )
+        )
+        await conn.execute(
+            update(sessions)
+            .where(sessions.c.id == session_id)
+            .values(revision=int(session_row["revision"]) + 1)
+        )
+        updated = (
+            (await conn.execute(select(sessions).where(sessions.c.id == session_id)))
+            .mappings()
+            .one()
+        )
+        host_state, public_state, own_submissions = await build_payloads(
+            conn,
+            updated,
+            public_app_url=public_app_url,
+        )
+        state = with_participant_submission(
+            public_state, host_state, own_submissions.get(participant_id)
+        )
+        return SideMutation(
+            session_id=session_id,
+            participant=_participant_public(participant),
+            state=state,
+            broadcast=True,
+            host_state=host_state,
+            public_state=public_state,
+            own_submissions=own_submissions,
+        )
+
+    return await write_tx(engine, work, session_id=session_id)
 
 
 async def load_round(conn: AsyncConnection, session_id: str, block_id: str) -> BattleRound | None:
@@ -145,6 +341,7 @@ async def apply_battle_action_in_tx(
     new_state: str,
     now: datetime,
     totals: tuple[int, int] | None = None,
+    coordinator: BattleCoordinator | None = None,
 ) -> None:
     """Mirror a state-machine transition into the battle round row."""
     if action == "pause" and new_state in {"ready", "active"}:
@@ -168,6 +365,9 @@ async def apply_battle_action_in_tx(
         await ensure_round(conn, session_id, block_id, "open")
         return
     if new_state == "finalized":
+        if coordinator is not None:
+            await coordinator.mark_finalizing(session_id, block_id)
+            await coordinator.flush_dirty_in_tx(conn, session_id, block_id, now)
         await finalize_battle_in_tx(conn, session_id, block_id, now, totals=totals)
         return
 
@@ -178,6 +378,7 @@ async def recover_session_battles_in_tx(
     now: datetime,
     *,
     totals: tuple[int, int] | None = None,
+    coordinator: BattleCoordinator | None = None,
 ) -> bool:
     """Advance an overdue current battle inside the caller's transaction.
 
@@ -211,6 +412,9 @@ async def recover_session_battles_in_tx(
         return False
     block_id = str(current_block_id)
     if advanced.state == "finalized":
+        if coordinator is not None:
+            await coordinator.mark_finalizing(session_id, block_id)
+            await coordinator.flush_dirty_in_tx(conn, session_id, block_id, now)
         if totals is None:
             totals = await load_totals(conn, session_id, block_id)
         finalized = finalize_round(advanced, advanced.finalized_at or now, totals)
@@ -238,19 +442,32 @@ async def recover_session_battles(
     engine: AsyncEngine,
     session_id: str,
     now: datetime | None = None,
+    *,
+    coordinator: BattleCoordinator | None = None,
 ) -> bool:
     """Lazy recovery entry point for request paths (own transaction)."""
     moment = now or utc_now()
 
     async def work(conn: AsyncConnection) -> bool:
-        return await recover_session_battles_in_tx(conn, session_id, moment)
+        return await recover_session_battles_in_tx(
+            conn, session_id, moment, coordinator=coordinator
+        )
 
-    return await write_tx(engine, work, session_id=session_id)
+    committed = False
+    try:
+        result = await write_tx(engine, work, session_id=session_id)
+        committed = True
+        return result
+    finally:
+        if coordinator is not None:
+            await coordinator.finish_finalizing(session_id, committed=committed)
 
 
 async def recover_overdue_battles(
     engine: AsyncEngine,
     now: datetime | None = None,
+    *,
+    coordinator: BattleCoordinator | None = None,
 ) -> list[str]:
     """Startup recovery: advance every overdue live battle; return changed session ids."""
     moment = now or utc_now()
@@ -274,7 +491,7 @@ async def recover_overdue_battles(
     session_ids = await read_tx(engine, find_sessions)
     changed: list[str] = []
     for session_id in session_ids:
-        if await recover_session_battles(engine, session_id, moment):
+        if await recover_session_battles(engine, session_id, moment, coordinator=coordinator):
             changed.append(session_id)
     return changed
 

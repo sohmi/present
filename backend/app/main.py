@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
 from fastapi import APIRouter, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
@@ -21,6 +22,7 @@ from app.core.csrf import (
 from app.core.errors import error_response, register_error_handlers
 from app.db import create_db_engine, read_tx
 from app.modules.auth.routes import router as auth_router
+from app.modules.emoji_battle.coordinator import BattleCoordinator
 from app.modules.emoji_battle.scheduler import BattleScheduler
 from app.modules.experiences.routes import blocks_router
 from app.modules.experiences.routes import router as experiences_router
@@ -42,9 +44,33 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     hub = RealtimeHub(engine, public_app_url=settings.public_app_url)
     app.state.realtime = hub
 
+    def broadcast_battle(
+        session_id: str,
+        host_state: Mapping[str, Any],
+        public_state: Mapping[str, Any],
+        own_submissions: Mapping[str, Any] | None,
+    ) -> None:
+        hub.broadcast(
+            session_id,
+            host_state=host_state,
+            public_state=public_state,
+            own_submissions=own_submissions,
+        )
+
+    coordinator = BattleCoordinator(
+        engine,
+        public_app_url=settings.public_app_url,
+        on_broadcast=broadcast_battle,
+    )
+    app.state.battle_coordinator = coordinator
+    hub.coordinator = coordinator
+
     async def on_battle_changed(session_id: str) -> None:
         payloads = await sessions_service.read_broadcast_payloads(
-            engine, session_id, public_app_url=settings.public_app_url
+            engine,
+            session_id,
+            public_app_url=settings.public_app_url,
+            coordinator=coordinator,
         )
         if payloads is None:
             return
@@ -56,13 +82,19 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             own_submissions=own_submissions,
         )
 
-    scheduler = BattleScheduler(engine, on_changed=on_battle_changed)
+    scheduler = BattleScheduler(
+        engine,
+        on_changed=on_battle_changed,
+        coordinator=coordinator,
+    )
     app.state.battle_scheduler = scheduler
+    await coordinator.start()
     await scheduler.start()
     try:
         yield
     finally:
         await scheduler.stop()
+        await coordinator.stop()
         await hub.close_all()
         await engine.dispose()
 

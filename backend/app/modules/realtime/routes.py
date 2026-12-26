@@ -87,7 +87,10 @@ async def host_socket(websocket: WebSocket, session_id: str) -> None:
     conn.task = asyncio.create_task(conn.sender_loop())
     try:
         initial = await sessions_service.read_host_state(
-            engine, session_id, public_app_url=settings.public_app_url
+            engine,
+            session_id,
+            public_app_url=settings.public_app_url,
+            coordinator=getattr(app.state, "battle_coordinator", None),
         )
         if initial is not None:
             conn.offer(initial)
@@ -138,6 +141,7 @@ async def public_socket(websocket: WebSocket, session_id: str) -> None:
             session_id,
             public_app_url=settings.public_app_url,
             participant_id=participant_id,
+            coordinator=getattr(app.state, "battle_coordinator", None),
         )
         if initial is not None:
             conn.offer(initial)

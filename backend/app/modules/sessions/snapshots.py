@@ -6,6 +6,7 @@ snapshots inside the same transaction that performed a mutation (PLAN.md §7).
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from sqlalchemy import func, select
@@ -99,7 +100,11 @@ async def load_own_submission(
 
 
 async def build_payloads(
-    conn: AsyncConnection, session_row: Any, *, public_app_url: str
+    conn: AsyncConnection,
+    session_row: Any,
+    *,
+    public_app_url: str,
+    battle_overlay: Mapping[str, Mapping[str, int]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, dict[str, Any]]]:
     """Build ``(host_state, shared_public_state, own_submissions)`` in one snapshot.
 
@@ -108,7 +113,12 @@ async def build_payloads(
     participant's entry from ``own_submissions`` (plus live results for voters)
     per connection so one voter's answer or unrevealed tally never leaks to
     another participant's or Present's snapshot.
+
+    ``battle_overlay`` is accepted for step 5 coordinator compatibility (the
+    in-memory accepted totals per block/participant) but intentionally ignored
+    until step 6 adds battle projections and snapshot overlays.
     """
+    del battle_overlay
     session_id = str(session_row["id"])
     block_rows = await load_blocks(conn, session_id)
     participant_rows = await load_participants(conn, session_id)

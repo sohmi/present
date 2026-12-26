@@ -13,11 +13,14 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import Mapping
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.modules.sessions.projections import with_participant_submission, with_presence
+
+if TYPE_CHECKING:
+    from app.modules.emoji_battle.coordinator import BattleCoordinator
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +124,7 @@ class RealtimeHub:
     ) -> None:
         self.engine = engine
         self.public_app_url = public_app_url
+        self.coordinator: BattleCoordinator | None = None
         self.send_timeout = WS_SEND_TIMEOUT_SECONDS if send_timeout is None else send_timeout
         self._sockets: dict[str, dict[str, set[SocketConnection]]] = {}
         self._participant_sockets: dict[str, dict[str, set[SocketConnection]]] = {}
@@ -224,7 +228,10 @@ class RealtimeHub:
 
         try:
             host_state = await sessions_service.read_host_state(
-                self.engine, session_id, public_app_url=self.public_app_url
+                self.engine,
+                session_id,
+                public_app_url=self.public_app_url,
+                coordinator=self.coordinator,
             )
         except Exception:  # pragma: no cover - defensive during shutdown
             logger.exception("Failed to read host snapshot for presence refresh")

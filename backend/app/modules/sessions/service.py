@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import insert, select, update
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -34,6 +34,9 @@ from app.modules.sessions.snapshots import (
 )
 from app.modules.sessions.state_machine import ActionError, apply_action, state_from_rows
 from app.schema import experiences, session_blocks, sessions
+
+if TYPE_CHECKING:
+    from app.modules.emoji_battle.coordinator import BattleCoordinator
 
 ACTIVE_SESSION_STATUSES = ("lobby", "live", "paused")
 _ALL_STATUSES = ("lobby", "live", "paused", "ended")
@@ -213,8 +216,9 @@ async def get_host_state(
     session_id: str,
     *,
     public_app_url: str,
+    coordinator: BattleCoordinator | None = None,
 ) -> dict[str, Any]:
-    await recover_session_battles(engine, session_id)
+    await recover_session_battles(engine, session_id, coordinator=coordinator)
 
     async def work(conn: AsyncConnection) -> dict[str, Any]:
         user = await require_user(conn, token)
@@ -254,6 +258,7 @@ async def control_session(
     action: str,
     *,
     public_app_url: str,
+    coordinator: BattleCoordinator | None = None,
 ) -> SessionMutation:
     """Apply one host control action, bump revision and build snapshots."""
 
@@ -261,7 +266,7 @@ async def control_session(
         user = await require_user(conn, token)
         await _load_owned_session(conn, session_id, user.id)
         now_dt = utc_now()
-        await recover_session_battles_in_tx(conn, session_id, now_dt)
+        await recover_session_battles_in_tx(conn, session_id, now_dt, coordinator=coordinator)
         row = await _load_owned_session(conn, session_id, user.id)
         block_rows = await load_blocks(conn, session_id)
         old_states = {str(block["block_id"]): str(block["state"]) for block in block_rows}
@@ -316,6 +321,7 @@ async def control_session(
                     old_state=old_state,
                     new_state=block.state,
                     now=now_dt,
+                    coordinator=coordinator,
                 )
 
         updated = await _load_session(conn, session_id)
@@ -330,7 +336,14 @@ async def control_session(
             own_submissions=own_submissions,
         )
 
-    return await write_tx(engine, work, session_id=session_id)
+    committed = False
+    try:
+        mutation = await write_tx(engine, work, session_id=session_id)
+        committed = True
+        return mutation
+    finally:
+        if coordinator is not None:
+            await coordinator.finish_finalizing(session_id, committed=committed)
 
 
 async def read_broadcast_payloads(
@@ -338,10 +351,11 @@ async def read_broadcast_payloads(
     session_id: str,
     *,
     public_app_url: str,
+    coordinator: BattleCoordinator | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, dict[str, Any]]] | None:
     """Build fresh host/public/own-submission payloads for a timer broadcast."""
 
-    await recover_session_battles(engine, session_id)
+    await recover_session_battles(engine, session_id, coordinator=coordinator)
 
     async def work(
         conn: AsyncConnection,
@@ -359,10 +373,11 @@ async def read_host_state(
     session_id: str,
     *,
     public_app_url: str,
+    coordinator: BattleCoordinator | None = None,
 ) -> dict[str, Any] | None:
     """Internal unauthenticated snapshot read for presence broadcasts."""
 
-    await recover_session_battles(engine, session_id)
+    await recover_session_battles(engine, session_id, coordinator=coordinator)
 
     async def work(conn: AsyncConnection) -> dict[str, Any] | None:
         row = await _load_session(conn, session_id)
@@ -382,6 +397,7 @@ async def read_public_state(
     *,
     public_app_url: str,
     participant_id: str | None = None,
+    coordinator: BattleCoordinator | None = None,
 ) -> dict[str, Any] | None:
     """Internal snapshot read for public WebSocket connections.
 
@@ -390,7 +406,7 @@ async def read_public_state(
     sockets pass ``None``.
     """
 
-    await recover_session_battles(engine, session_id)
+    await recover_session_battles(engine, session_id, coordinator=coordinator)
 
     async def work(conn: AsyncConnection) -> dict[str, Any] | None:
         row = await _load_session(conn, session_id)

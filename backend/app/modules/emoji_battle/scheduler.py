@@ -15,6 +15,7 @@ import contextlib
 import logging
 from collections.abc import Awaitable, Callable
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy.exc import OperationalError
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -26,6 +27,9 @@ from app.modules.emoji_battle.service import (
     recover_overdue_battles,
     recover_session_battles,
 )
+
+if TYPE_CHECKING:
+    from app.modules.emoji_battle.coordinator import BattleCoordinator
 
 logger = logging.getLogger(__name__)
 
@@ -43,11 +47,13 @@ class BattleScheduler:
         clock: Clock = utc_now,
         on_changed: ChangedCallback | None = None,
         max_sleep_seconds: float = 1.0,
+        coordinator: BattleCoordinator | None = None,
     ) -> None:
         self.engine = engine
         self.clock = clock
         self.on_changed = on_changed
         self.max_sleep_seconds = max_sleep_seconds
+        self.coordinator = coordinator
         self._deadlines: dict[str, datetime] = {}
         self._wake = asyncio.Event()
         self._task: asyncio.Task[None] | None = None
@@ -74,7 +80,9 @@ class BattleScheduler:
         """Startup recovery: advance overdue rounds, then seed deadlines."""
         moment = now or self.clock()
         try:
-            changed = await recover_overdue_battles(self.engine, moment)
+            changed = await recover_overdue_battles(
+                self.engine, moment, coordinator=self.coordinator
+            )
         except OperationalError:
             # A brand-new/unmigrated database has no battle tables yet.
             logger.info("Battle tables unavailable; skipping startup recovery")
@@ -117,7 +125,9 @@ class BattleScheduler:
         ]
         changed: list[str] = []
         for session_id in due:
-            if await recover_session_battles(self.engine, session_id, moment):
+            if await recover_session_battles(
+                self.engine, session_id, moment, coordinator=self.coordinator
+            ):
                 changed.append(session_id)
             # Notify even when a request path already recovered the round, so
             # sockets still receive the transition snapshot.

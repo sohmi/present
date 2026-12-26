@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from app.config import Settings
 from app.modules.auth.service import SESSION_COOKIE
+from app.modules.emoji_battle.coordinator import BattleCoordinator
 from app.modules.emoji_battle.scheduler import BattleScheduler
 from app.modules.realtime.hub import RealtimeHub
 from app.modules.sessions import service
@@ -30,6 +31,11 @@ def _hub(request: Request) -> RealtimeHub:
 def _scheduler(request: Request) -> BattleScheduler | None:
     scheduler: BattleScheduler | None = getattr(request.app.state, "battle_scheduler", None)
     return scheduler
+
+
+def _coordinator(request: Request) -> BattleCoordinator | None:
+    coordinator: BattleCoordinator | None = getattr(request.app.state, "battle_coordinator", None)
+    return coordinator
 
 
 def _settings(request: Request) -> Settings:
@@ -73,6 +79,7 @@ async def get_session(session_id: str, request: Request) -> dict[str, Any]:
         _token(request),
         session_id,
         public_app_url=_settings(request).public_app_url,
+        coordinator=_coordinator(request),
     )
     return _hub(request).decorate_host_state(host_state, session_id)
 
@@ -97,6 +104,7 @@ async def control_session(
         session_id,
         payload.action,
         public_app_url=_settings(request).public_app_url,
+        coordinator=_coordinator(request),
     )
     hub = _hub(request)
     hub.broadcast(
