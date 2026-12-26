@@ -13,7 +13,7 @@ import unicodedata
 import uuid
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import case, insert, select, update
 from sqlalchemy.exc import IntegrityError
@@ -26,6 +26,9 @@ from app.db import read_tx, write_tx
 from app.modules.sessions.projections import with_participant_submission
 from app.modules.sessions.snapshots import build_payloads, build_public_for_participant
 from app.schema import participants, sessions
+
+if TYPE_CHECKING:
+    from app.modules.emoji_battle.coordinator import BattleCoordinator
 
 PARTICIPANT_COOKIE = "iep_participant"
 PARTICIPANT_TTL = timedelta(hours=12)
@@ -121,6 +124,7 @@ async def join(
     display_name: str,
     cookie_token: str | None,
     public_app_url: str,
+    coordinator: BattleCoordinator | None = None,
 ) -> JoinResult:
     """Join/rejoin a session by code and return participant + public state."""
     normalized_code = code.strip().upper()
@@ -207,10 +211,16 @@ async def join(
                 conn,
                 updated,
                 public_app_url=public_app_url,
+                battle_overlay=(
+                    None if coordinator is None else coordinator.overlay_for_session(session_id)
+                ),
             )
             participant_id = str(participant_row["id"])
             participant_view = with_participant_submission(
-                public_state, host_state, own_submissions.get(participant_id)
+                public_state,
+                host_state,
+                own_submissions.get(participant_id),
+                participant_id=participant_id,
             )
             return JoinResult(
                 participant=_participant_public(participant_row),
@@ -242,6 +252,7 @@ async def get_me(
     cookie_token: str | None,
     *,
     public_app_url: str,
+    coordinator: BattleCoordinator | None = None,
 ) -> dict[str, Any]:
     """Resolve the participant cookie to participant + public state (even if ended)."""
 
@@ -262,6 +273,9 @@ async def get_me(
             session_row,
             str(participant_row["id"]),
             public_app_url=public_app_url,
+            battle_overlay=(
+                None if coordinator is None else coordinator.overlay_for_session(session_id)
+            ),
         )
         return {
             "participant": _participant_public(participant_row),

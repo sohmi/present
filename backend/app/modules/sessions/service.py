@@ -224,7 +224,12 @@ async def get_host_state(
         user = await require_user(conn, token)
         row = await _load_owned_session(conn, session_id, user.id)
         host_state, _public_state, _own_submissions = await build_payloads(
-            conn, row, public_app_url=public_app_url
+            conn,
+            row,
+            public_app_url=public_app_url,
+            battle_overlay=(
+                None if coordinator is None else coordinator.overlay_for_session(session_id)
+            ),
         )
         return host_state
 
@@ -327,7 +332,12 @@ async def control_session(
         updated = await _load_session(conn, session_id)
         assert updated is not None
         host_state, public_state, own_submissions = await build_payloads(
-            conn, updated, public_app_url=public_app_url
+            conn,
+            updated,
+            public_app_url=public_app_url,
+            battle_overlay=(
+                None if coordinator is None else coordinator.overlay_for_session(session_id)
+            ),
         )
         return SessionMutation(
             session_id=session_id,
@@ -363,7 +373,14 @@ async def read_broadcast_payloads(
         row = await _load_session(conn, session_id)
         if row is None:
             return None
-        return await build_payloads(conn, row, public_app_url=public_app_url)
+        return await build_payloads(
+            conn,
+            row,
+            public_app_url=public_app_url,
+            battle_overlay=(
+                None if coordinator is None else coordinator.overlay_for_session(session_id)
+            ),
+        )
 
     return await read_tx(engine, work)
 
@@ -384,7 +401,12 @@ async def read_host_state(
         if row is None:
             return None
         host_state, _public_state, _own_submissions = await build_payloads(
-            conn, row, public_app_url=public_app_url
+            conn,
+            row,
+            public_app_url=public_app_url,
+            battle_overlay=(
+                None if coordinator is None else coordinator.overlay_for_session(session_id)
+            ),
         )
         return host_state
 
@@ -417,6 +439,9 @@ async def read_public_state(
             row,
             participant_id,
             public_app_url=public_app_url,
+            battle_overlay=(
+                None if coordinator is None else coordinator.overlay_for_session(session_id)
+            ),
         )
 
     return await read_tx(engine, work)

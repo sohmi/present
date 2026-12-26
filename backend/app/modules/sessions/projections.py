@@ -9,7 +9,16 @@ roster connected flags), which the sender applies immediately before sending.
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
+from datetime import datetime
 from typing import Any
+
+from app.core.time import utc_now
+from app.modules.emoji_battle.lifecycle import (
+    BattleRound,
+    phase_of,
+    remaining_ms,
+    round_from_row,
+)
 
 
 def join_url(public_app_url: str, join_code: str) -> str:
@@ -49,6 +58,99 @@ def _poll_tally(block: Any, tallies: Mapping[str, Any], block_id: str) -> dict[s
     }
 
 
+def _emojis(config: Mapping[str, Any]) -> list[str]:
+    raw = config.get("emojis")
+    if not isinstance(raw, list):
+        return []
+    return [str(item) for item in raw]
+
+
+def _battle_snapshot(
+    block: Any,
+    *,
+    round_row: Mapping[str, Any] | None,
+    participant_rows: Sequence[Any],
+    overlay: Mapping[str, int] | None,
+    now: datetime,
+    include_participants: bool = False,
+    viewer_participant_id: str | None = None,
+) -> dict[str, Any]:
+    """Project current emoji_battle fields, overlaying in-memory totals.
+
+    Public callers get aggregate live scores, phase, server time left, the final
+    result once finalized, and—only when ``viewer_participant_id`` is given—
+    that participant's own side/total. The host additionally gets per-participant
+    rows; other participants' rows never enter public or participant payloads.
+    """
+    config = _config(block)
+    block_state = str(block["state"])
+    round_ = (
+        round_from_row(round_row, state=block_state)
+        if round_row is not None
+        else BattleRound(state=block_state)
+    )
+    phase = phase_of(round_, now)
+    finalized = block_state == "finalized"
+    # Finalized snapshots are frozen from the round/persisted rows; in-memory
+    # live totals are only overlaid while the battle is still running.
+    overlay_source: Mapping[str, int] = {} if finalized else (overlay or {})
+    counts = [0, 0]
+    live_totals = [0, 0]
+    battle_rows: list[dict[str, Any]] = []
+    own_side: int | None = None
+    own_total = 0
+    for item in participant_rows:
+        participant_id = str(item["participant_id"])
+        side = int(item["side"])
+        persisted_total = int(item["total"])
+        overlay_value = overlay_source.get(participant_id)
+        total = (
+            max(persisted_total, int(overlay_value))
+            if overlay_value is not None
+            else persisted_total
+        )
+        if side in (0, 1):
+            counts[side] += 1
+            live_totals[side] += total
+        battle_rows.append(
+            {
+                "participant_id": participant_id,
+                "display_name": str(item.get("display_name", "")),
+                "side": side,
+                "total": total,
+            }
+        )
+        if viewer_participant_id is not None and participant_id == viewer_participant_id:
+            own_side = side
+            own_total = total
+
+    if finalized:
+        totals = [
+            max(0, int(round_.final_total_0)),
+            max(0, int(round_.final_total_1)),
+        ]
+    else:
+        totals = live_totals
+
+    fields: dict[str, Any] = {
+        "title": str(config.get("title", "")),
+        "emojis": _emojis(config),
+        "state": block_state,
+        "phase": phase,
+        "remaining_ms": remaining_ms(round_, now),
+        "totals": totals,
+        "participant_counts": counts,
+    }
+    if finalized:
+        fields["winner_side"] = round_.winner_side
+    if viewer_participant_id is not None:
+        fields["own_side"] = own_side
+        fields["own_total"] = own_total
+    if include_participants:
+        fields["participants"] = battle_rows
+    return fields
+
+
 def build_host_state(
     session_row: Any,
     block_rows: Sequence[Any],
@@ -56,6 +158,10 @@ def build_host_state(
     *,
     public_app_url: str,
     tallies: Mapping[str, Any] | None = None,
+    battle_round: Mapping[str, Any] | None = None,
+    battle_participants: Sequence[Any] | None = None,
+    battle_overlay: Mapping[str, int] | None = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """Build the private host projection.
 
@@ -66,20 +172,35 @@ def build_host_state(
     session_id = str(session_row["id"])
     join_code = str(session_row["join_code"])
     tally_source: Mapping[str, Any] = tallies or {}
+    moment = now or utc_now()
+    current_block_id = (
+        None if session_row["current_block_id"] is None else str(session_row["current_block_id"])
+    )
+    battle_rows = battle_participants or []
     blocks: list[dict[str, Any]] = []
     poll_stats: dict[str, dict[str, Any]] = {}
     for row in sorted(block_rows, key=lambda item: (int(item["position"]), str(item["block_id"]))):
         block_id = str(row["block_id"])
         block_type = str(row["type"])
-        blocks.append(
-            {
-                "id": block_id,
-                "position": int(row["position"]),
-                "type": block_type,
-                "state": str(row["state"]),
-                "config": _config(row),
-            }
-        )
+        block_entry: dict[str, Any] = {
+            "id": block_id,
+            "position": int(row["position"]),
+            "type": block_type,
+            "state": str(row["state"]),
+            "config": _config(row),
+        }
+        if block_type == "emoji_battle" and block_id == current_block_id:
+            block_entry.update(
+                _battle_snapshot(
+                    row,
+                    round_row=battle_round,
+                    participant_rows=battle_rows,
+                    overlay=battle_overlay,
+                    now=moment,
+                    include_participants=True,
+                )
+            )
+        blocks.append(block_entry)
         if block_type == "poll":
             poll_stats[block_id] = _poll_tally(row, tally_source, block_id)
 
@@ -139,6 +260,11 @@ def _public_current_block(
     *,
     tally: Any | None,
     show_results: bool = False,
+    battle_round: Mapping[str, Any] | None = None,
+    battle_participants: Sequence[Any] | None = None,
+    battle_overlay: Mapping[str, int] | None = None,
+    viewer_participant_id: str | None = None,
+    now: datetime | None = None,
 ) -> tuple[dict[str, Any], int | None, dict[str, Any] | None]:
     """Return ``(current_block, submission_count, distribution)`` for one block.
 
@@ -156,6 +282,19 @@ def _public_current_block(
         "position": int(block["position"]),
         "state": block_state,
     }
+    if block_type == "emoji_battle":
+        base["config"] = config
+        base.update(
+            _battle_snapshot(
+                block,
+                round_row=battle_round,
+                participant_rows=battle_participants or [],
+                overlay=battle_overlay,
+                now=now or utc_now(),
+                viewer_participant_id=viewer_participant_id,
+            )
+        )
+        return base, None, None
     if block_type != "poll":
         base["config"] = config
         return base, None, None
@@ -190,14 +329,20 @@ def build_public_state(
     public_app_url: str,
     tallies: Mapping[str, Any] | None = None,
     own_submission: Any | None = None,
+    battle_round: Mapping[str, Any] | None = None,
+    battle_participants: Sequence[Any] | None = None,
+    battle_overlay: Mapping[str, int] | None = None,
+    viewer_participant_id: str | None = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
     """Build the public projection.
 
     Only the current block's public fields are included. Non-current pending
     blocks are absent; unrevealed tallies (and any roster/other participants)
     never appear in the shared snapshot (``own_submission=None``). A
-    participant-specific caller passes that viewer's ``own_submission``, which
-    enables live distribution for a voter even before the host reveals.
+    participant-specific caller passes that viewer's ``own_submission`` (and
+    ``viewer_participant_id`` for a battle), which enables live distribution
+    for a voter and the viewer's own battle side/total.
     """
     current_block_id = (
         None if session_row["current_block_id"] is None else str(session_row["current_block_id"])
@@ -209,6 +354,7 @@ def build_public_state(
                 current_row = row
                 break
 
+    moment = now or utc_now()
     current_block: dict[str, Any] | None = None
     submission_count: int | None = None
     distribution: dict[str, Any] | None = None
@@ -218,6 +364,11 @@ def build_public_state(
             current_row,
             tally=tally_source.get(str(current_row["block_id"])),
             show_results=own_submission is not None,
+            battle_round=battle_round,
+            battle_participants=battle_participants,
+            battle_overlay=battle_overlay,
+            viewer_participant_id=viewer_participant_id,
+            now=moment,
         )
 
     join_code = str(session_row["join_code"])
@@ -236,22 +387,62 @@ def build_public_state(
     }
 
 
+def _own_battle_fields(
+    host_state: Mapping[str, Any],
+    *,
+    block_id: str | None,
+    participant_id: str,
+) -> tuple[int | None, int]:
+    """Read one participant's (side, total) from the host-only current battle rows."""
+    blocks = host_state.get("blocks")
+    if block_id is None or not isinstance(blocks, Sequence) or isinstance(blocks, (str, bytes)):
+        return None, 0
+    for block in blocks:
+        if not isinstance(block, Mapping) or str(block.get("id")) != block_id:
+            continue
+        if block.get("type") != "emoji_battle":
+            return None, 0
+        rows = block.get("participants")
+        if not isinstance(rows, Sequence) or isinstance(rows, (str, bytes)):
+            return None, 0
+        for row in rows:
+            if isinstance(row, Mapping) and str(row.get("participant_id")) == participant_id:
+                return int(row["side"]), int(row["total"])
+        return None, 0
+    return None, 0
+
+
 def with_participant_submission(
     public_state: Mapping[str, Any],
     host_state: Mapping[str, Any],
     own_submission: Any | None,
+    *,
+    participant_id: str | None = None,
 ) -> dict[str, Any]:
-    """Overlay one participant's own submission and, if they voted, live results.
+    """Overlay one participant's own submission/battle fields and live poll results.
 
     Applied only to an identified participant's snapshot. Non-voters, Present
     sockets and the shared public broadcast keep the shared projection, which
-    never carries an unrevealed distribution.
+    never carries an unrevealed distribution or another participant's own
+    battle side/total.
     """
     merged = dict(public_state)
     merged["own_submission"] = own_submission
+    current = merged.get("current_block")
+    if isinstance(current, Mapping) and current.get("type") == "emoji_battle":
+        battle_current = dict(current)
+        if participant_id is not None:
+            current_block_id = merged.get("current_block_id")
+            side, total = _own_battle_fields(
+                host_state,
+                block_id=None if current_block_id is None else str(current_block_id),
+                participant_id=participant_id,
+            )
+            battle_current["own_side"] = side
+            battle_current["own_total"] = total
+        merged["current_block"] = battle_current
     if own_submission is None or merged.get("distribution") is not None:
         return merged
-    current = merged.get("current_block")
     if not isinstance(current, Mapping) or current.get("type") != "poll":
         return merged
     if current.get("state") == "pending":
@@ -266,11 +457,11 @@ def with_participant_submission(
     if not isinstance(tally, Mapping):
         return merged
     raw_counts = tally.get("counts")
-    total = tally.get("total")
-    if not isinstance(raw_counts, Mapping) or not isinstance(total, int):
+    tally_total = tally.get("total")
+    if not isinstance(raw_counts, Mapping) or not isinstance(tally_total, int):
         return merged
     counts = {str(option): int(value) for option, value in raw_counts.items()}
-    merged["distribution"] = {"counts": counts, "total": total}
+    merged["distribution"] = {"counts": counts, "total": tally_total}
     return merged
 
 

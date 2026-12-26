@@ -91,6 +91,7 @@ async def choose_side(
     block_id: str,
     side: int,
     public_app_url: str,
+    coordinator: BattleCoordinator | None = None,
 ) -> SideMutation:
     """Choose/lock a side while the current live battle is pending/open."""
     resolved = await _resolve_participant_session(engine, cookie_token)
@@ -173,9 +174,15 @@ async def choose_side(
                 conn,
                 session_row,
                 public_app_url=public_app_url,
+                battle_overlay=(
+                    None if coordinator is None else coordinator.overlay_for_session(session_id)
+                ),
             )
             state = with_participant_submission(
-                public_state, host_state, own_submissions.get(participant_id)
+                public_state,
+                host_state,
+                own_submissions.get(participant_id),
+                participant_id=participant_id,
             )
             return SideMutation(
                 session_id=session_id,
@@ -209,9 +216,15 @@ async def choose_side(
             conn,
             updated,
             public_app_url=public_app_url,
+            battle_overlay=(
+                None if coordinator is None else coordinator.overlay_for_session(session_id)
+            ),
         )
         state = with_participant_submission(
-            public_state, host_state, own_submissions.get(participant_id)
+            public_state,
+            host_state,
+            own_submissions.get(participant_id),
+            participant_id=participant_id,
         )
         return SideMutation(
             session_id=session_id,

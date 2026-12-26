@@ -210,13 +210,15 @@ class RealtimeHub:
         self.broadcast_host(session_id, host_state)
         for conn in self.public_sockets(session_id):
             payload: Mapping[str, Any] = public_state
-            if (
-                conn.participant_id is not None
-                and own_submissions is not None
-                and conn.participant_id in own_submissions
-            ):
+            if conn.participant_id is not None:
+                own_submission = (
+                    None if own_submissions is None else own_submissions.get(conn.participant_id)
+                )
                 payload = with_participant_submission(
-                    public_state, host_state, own_submissions[conn.participant_id]
+                    public_state,
+                    host_state,
+                    own_submission,
+                    participant_id=conn.participant_id,
                 )
             conn.offer(payload)
 

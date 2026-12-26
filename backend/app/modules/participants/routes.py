@@ -65,6 +65,7 @@ async def join(payload: JoinIn, request: Request, response: Response) -> dict[st
         display_name=payload.display_name,
         cookie_token=request.cookies.get(PARTICIPANT_COOKIE),
         public_app_url=settings.public_app_url,
+        coordinator=_coordinator(request),
     )
     if result.cookie_token is not None:
         _set_participant_cookie(response, result.cookie_token, settings)
@@ -83,6 +84,7 @@ async def participant_me(request: Request) -> dict[str, Any]:
         _engine(request),
         request.cookies.get(PARTICIPANT_COOKIE),
         public_app_url=_settings(request).public_app_url,
+        coordinator=_coordinator(request),
     )
 
 
@@ -94,6 +96,7 @@ async def choose_battle_side(payload: BattleSideIn, request: Request) -> dict[st
         block_id=payload.block_id,
         side=payload.side,
         public_app_url=_settings(request).public_app_url,
+        coordinator=_coordinator(request),
     )
     if mutation.broadcast:
         assert mutation.host_state is not None and mutation.public_state is not None
