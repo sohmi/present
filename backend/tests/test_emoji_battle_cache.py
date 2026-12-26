@@ -183,6 +183,36 @@ async def test_cached_grace_window_counts_taps_without_db_reads(
     assert higher.json()["phase"] == "grace"
 
 
+async def test_cached_auth_rejects_replaced_and_expired_cookie(
+    app: FastAPI,
+    client: AsyncClient,
+    client_factory: Any,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    ada, _session_id, block_id = await _open_active_battle(app, client, client_factory)
+    assert (await _total(ada, block_id, 25)).json()["accepted_total"] == 25
+    token = ada.cookies.get("iep_participant")
+    assert token is not None
+
+    # Replacing the browser cookie must not fall back to Ada's cached identity.
+    ada.cookies.set("iep_participant", "replaced-participant-token")
+    assert_error(await _total(ada, block_id, 30), 401, "unauthenticated")
+
+    # The original token is still served from cache without a DB read.
+    ada.cookies.set("iep_participant", token)
+
+    async def fail_read(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("cached auth hit must not read the database")
+
+    monkeypatch.setattr(coordinator_module, "read_tx", fail_read)
+    assert (await _total(ada, block_id, 30)).json()["accepted_total"] == 30
+
+    # Expiry is checked against cached joined_at on every cache hit.
+    future = datetime.now(UTC) + timedelta(hours=13)
+    monkeypatch.setattr(coordinator_module, "utc_now", lambda: future)
+    assert_error(await _total(ada, block_id, 35), 401, "unauthenticated")
+
+
 async def test_restart_restores_round_side_and_total_cache(
     app: FastAPI,
     client: AsyncClient,
