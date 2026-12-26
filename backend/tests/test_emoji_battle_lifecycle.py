@@ -248,6 +248,9 @@ async def _update_round(app: FastAPI, session_id: str, block_id: str, **values: 
         )
 
     await write_tx(app.state.engine, work, session_id=session_id)
+    coordinator = getattr(app.state, "battle_coordinator", None)
+    if coordinator is not None:
+        await coordinator.refresh_session(session_id)
 
 
 async def test_battle_control_lifecycle_and_early_finalization(

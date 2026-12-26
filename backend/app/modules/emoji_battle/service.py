@@ -236,7 +236,10 @@ async def choose_side(
             own_submissions=own_submissions,
         )
 
-    return await write_tx(engine, work, session_id=session_id)
+    mutation = await write_tx(engine, work, session_id=session_id)
+    if coordinator is not None:
+        await coordinator.record_side(session_id, block_id, participant_id, side)
+    return mutation
 
 
 async def load_round(conn: AsyncConnection, session_id: str, block_id: str) -> BattleRound | None:
@@ -460,16 +463,23 @@ async def recover_session_battles(
 ) -> bool:
     """Lazy recovery entry point for request paths (own transaction)."""
     moment = now or utc_now()
+    snapshot: Any | None = None
 
     async def work(conn: AsyncConnection) -> bool:
-        return await recover_session_battles_in_tx(
+        nonlocal snapshot
+        changed = await recover_session_battles_in_tx(
             conn, session_id, moment, coordinator=coordinator
         )
+        if changed and coordinator is not None:
+            snapshot = await coordinator.capture_snapshot(conn, session_id)
+        return changed
 
     committed = False
     try:
         result = await write_tx(engine, work, session_id=session_id)
         committed = True
+        if coordinator is not None and snapshot is not None:
+            await coordinator.apply_snapshot(snapshot)
         return result
     finally:
         if coordinator is not None:

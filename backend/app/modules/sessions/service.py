@@ -51,6 +51,7 @@ class SessionMutation:
     host_state: dict[str, Any]
     public_state: dict[str, Any]
     own_submissions: dict[str, dict[str, Any]]
+    cache_snapshot: Any | None = None
 
 
 async def _load_session(conn: AsyncConnection, session_id: str) -> Any | None:
@@ -339,17 +340,23 @@ async def control_session(
                 None if coordinator is None else coordinator.overlay_for_session(session_id)
             ),
         )
+        cache_snapshot = (
+            None if coordinator is None else await coordinator.capture_snapshot(conn, session_id)
+        )
         return SessionMutation(
             session_id=session_id,
             host_state=host_state,
             public_state=public_state,
             own_submissions=own_submissions,
+            cache_snapshot=cache_snapshot,
         )
 
     committed = False
     try:
         mutation = await write_tx(engine, work, session_id=session_id)
         committed = True
+        if coordinator is not None and mutation.cache_snapshot is not None:
+            await coordinator.apply_snapshot(mutation.cache_snapshot)
         return mutation
     finally:
         if coordinator is not None:

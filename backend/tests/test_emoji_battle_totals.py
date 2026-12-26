@@ -104,6 +104,7 @@ async def _update_round(app: FastAPI, session_id: str, block_id: str, **values: 
         )
 
     await write_tx(app.state.engine, work, session_id=session_id)
+    await app.state.battle_coordinator.refresh_session(session_id)
 
 
 async def _set_block_state(app: FastAPI, session_id: str, block_id: str, state: str) -> None:
@@ -118,6 +119,7 @@ async def _set_block_state(app: FastAPI, session_id: str, block_id: str, state: 
         )
 
     await write_tx(app.state.engine, work, session_id=session_id)
+    await app.state.battle_coordinator.refresh_session(session_id)
 
 
 async def _block_state(app: FastAPI, session_id: str, block_id: str) -> str:

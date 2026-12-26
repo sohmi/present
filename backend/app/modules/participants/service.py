@@ -242,6 +242,15 @@ async def join(
                 "That display name is already taken in this session.",
             ) from exc
         if outcome is not None:
+            if coordinator is not None:
+                token = outcome.cookie_token or cookie_token
+                if token is not None:
+                    coordinator.remember_participant(
+                        token,
+                        str(outcome.participant["id"]),
+                        outcome.session_id,
+                        str(outcome.participant["joined_at"]),
+                    )
             return outcome
 
     raise AppError(409, "conflict", "The join code changed; please try again.")
