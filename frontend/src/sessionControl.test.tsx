@@ -397,6 +397,308 @@ describe('host control room', () => {
     expect(screen.queryByRole('button', { name: 'Reveal results' })).not.toBeInTheDocument();
   });
 
+  it('starts an emoji battle, follows live scores, and ends early with a winner', async () => {
+    const user = userEvent.setup();
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 's-battle',
+          experience_title: 'Emoji Showdown',
+          status: 'live',
+          join_code: 'BTL234',
+          revision: 4,
+          current_block_id: 'battle-1',
+          blocks: [
+            {
+              id: 'battle-1',
+              type: 'emoji_battle',
+              position: 0,
+              state: 'open',
+              config: { title: 'Cats vs Dogs', emojis: ['🐱', '🐶'] },
+              battle: {
+                phase: 'open',
+                participants: [
+                  { participant_id: 'par-1', side: 0 },
+                  { participant_id: 'par-2', side: 1 },
+                ],
+              },
+            },
+            {
+              id: 'content-1',
+              type: 'content',
+              position: 1,
+              config: { title: 'Done', body: '', image_url: null },
+            },
+          ],
+          participants: [
+            { id: 'par-1', display_name: 'Asha' },
+            { id: 'par-2', display_name: 'Ben' },
+          ],
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/s-battle/control']);
+
+    await screen.findByRole('heading', { level: 1, name: 'Emoji Showdown' });
+    expect(screen.getByText('Cats vs Dogs')).toBeInTheDocument();
+    expect(screen.getByTestId('battle-phase')).toHaveTextContent('Side selection open');
+    expect(screen.queryByTestId('battle-countdown')).not.toBeInTheDocument();
+    expect(screen.getByTestId('battle-total-0')).toHaveTextContent('0');
+    expect(screen.getByTestId('battle-total-1')).toHaveTextContent('0');
+    expect(screen.getByTestId('battle-count-0')).toHaveTextContent('1 player');
+    expect(screen.getByTestId('battle-count-1')).toHaveTextContent('1 player');
+    expect(screen.getByRole('button', { name: 'Start battle' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'End battle early' })).toBeEnabled();
+    const initialRows = screen.getByTestId('battle-participants');
+    expect(within(initialRows).getByText('Asha')).toBeInTheDocument();
+    expect(within(initialRows).getByText('Ben')).toBeInTheDocument();
+    expect(within(initialRows).getByTestId('battle-participant-total-par-1')).toHaveTextContent(
+      '0 taps',
+    );
+
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+
+    await user.click(screen.getByRole('button', { name: 'Start battle' }));
+    await screen.findByTestId('battle-countdown');
+    expect(screen.getByTestId('battle-phase')).toHaveTextContent('Get ready');
+    expect(screen.getByTestId('battle-countdown-number')).toHaveTextContent('3');
+    expect(screen.queryByRole('button', { name: 'Start battle' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'End battle early' })).toBeEnabled();
+
+    // Live host snapshots arrive over the WebSocket while the round is active.
+    const session = mockApi.sessions[0];
+    const battle = session.battles['battle-1'];
+    session.blocks[0].state = 'active';
+    battle.phase = 'active';
+    battle.deadline = null;
+    battle.remaining_ms = 15000;
+    battle.participants[0].total = 12;
+    battle.participants[1].total = 5;
+    battle.totals = [12, 5];
+    session.revision = 6;
+    act(() => socket.emit(mockApi.hostState('s-battle')));
+
+    expect(screen.getByTestId('battle-phase')).toHaveTextContent('Battle live');
+    expect(screen.getByTestId('battle-countdown-number')).toHaveTextContent('15');
+    expect(screen.getByTestId('battle-total-0')).toHaveTextContent('12');
+    expect(screen.getByTestId('battle-total-1')).toHaveTextContent('5');
+    expect(screen.getByTestId('battle-participant-total-par-1')).toHaveTextContent('12 taps');
+    expect(screen.getByTestId('battle-participant-total-par-2')).toHaveTextContent('5 taps');
+
+    await user.click(screen.getByRole('button', { name: 'End battle early' }));
+    const result = await screen.findByTestId('battle-result');
+    expect(result).toHaveTextContent('Final result');
+    expect(result).toHaveTextContent('🐱 wins!');
+    expect(screen.getByTestId('battle-final-score')).toHaveTextContent('🐱 12 – 5 🐶');
+    expect(screen.getByTestId('battle-phase')).toHaveTextContent('Finalized');
+    expect(screen.queryByTestId('battle-countdown')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Start battle' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'End battle early' })).not.toBeInTheDocument();
+    expect(
+      screen.getByText(/Battle finished\. Final results stay on participant and Present screens/),
+    ).toBeInTheDocument();
+    expect(controlRequests(mockApi)).toEqual(['open', 'reveal']);
+    expect(session.blocks[0].state).toBe('finalized');
+    expect(battle.phase).toBe('finalized');
+    expect(battle.winner_side).toBe(0);
+  });
+
+  it('ticks the battle countdown locally between server snapshots', async () => {
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 's-countdown',
+          experience_title: 'Countdown Demo',
+          status: 'live',
+          join_code: 'CNT234',
+          revision: 1,
+          blocks: [
+            {
+              id: 'battle-1',
+              type: 'emoji_battle',
+              position: 0,
+              state: 'open',
+              config: { title: 'Fast round', emojis: ['⚡', '🌊'] },
+              battle: { phase: 'open' },
+            },
+          ],
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/s-countdown/control']);
+    await screen.findByRole('heading', { level: 1, name: 'Countdown Demo' });
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+
+    const session = mockApi.sessions[0];
+    const battle = session.battles['battle-1'];
+    session.blocks[0].state = 'ready';
+    battle.phase = 'ready';
+    battle.deadline = null;
+    battle.remaining_ms = 3000;
+    session.revision = 2;
+
+    vi.useFakeTimers();
+    act(() => socket.emit(mockApi.hostState('s-countdown')));
+    expect(screen.getByTestId('battle-countdown-number')).toHaveTextContent('3');
+
+    act(() => vi.advanceTimersByTime(1100));
+    expect(screen.getByTestId('battle-countdown-number')).toHaveTextContent('2');
+
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByTestId('battle-countdown-number')).toHaveTextContent('1');
+
+    session.blocks[0].state = 'active';
+    battle.phase = 'grace';
+    battle.remaining_ms = 1000;
+    session.revision = 3;
+    act(() => socket.emit(mockApi.hostState('s-countdown')));
+    expect(screen.getByTestId('battle-phase')).toHaveTextContent('Grace period');
+    expect(screen.getByTestId('battle-countdown')).toHaveTextContent('Final second');
+    expect(screen.getByTestId('battle-countdown-number')).toHaveTextContent('1');
+    vi.useRealTimers();
+  });
+
+  it.each([
+    {
+      label: 'with zero taps',
+      totals: [0, 0],
+      participants: [] as Array<{ id: string; name: string; side: 0 | 1; total: number }>,
+      expectedEmpty: true,
+    },
+    {
+      label: 'with even scores',
+      totals: [4, 4],
+      participants: [
+        { id: 'par-1', name: 'Asha', side: 0 as const, total: 2 },
+        { id: 'par-2', name: 'Ben', side: 0 as const, total: 2 },
+        { id: 'par-3', name: 'Cara', side: 1 as const, total: 2 },
+        { id: 'par-4', name: 'Dev', side: 1 as const, total: 2 },
+      ],
+      expectedEmpty: false,
+    },
+  ])(
+    'shows a finalized tie $label without battle actions',
+    async ({ totals, participants, expectedEmpty }) => {
+      const mockApi = new MockApi({
+        user: makeUser(),
+        sessions: [
+          {
+            id: 's-tie',
+            experience_title: 'Tie Demo',
+            status: 'live',
+            join_code: 'TIE234',
+            revision: 3,
+            blocks: [
+              {
+                id: 'battle-1',
+                type: 'emoji_battle',
+                position: 0,
+                state: 'finalized',
+                config: { title: 'Even match', emojis: ['🦊', '🐼'] },
+                battle: {
+                  phase: 'finalized',
+                  remaining_ms: 0,
+                  winner_side: null,
+                  participants: participants.map((row) => ({
+                    participant_id: row.id,
+                    side: row.side,
+                    total: row.total,
+                  })),
+                },
+              },
+            ],
+            participants: participants.map((row) => ({
+              id: row.id,
+              display_name: row.name,
+            })),
+          },
+        ],
+      });
+      installGlobals(mockApi);
+      renderApp(['/sessions/s-tie/control']);
+
+      await screen.findByRole('heading', { level: 1, name: 'Tie Demo' });
+      expect(screen.getByTestId('battle-phase')).toHaveTextContent('Finalized');
+      const result = screen.getByTestId('battle-result');
+      expect(result).toHaveTextContent('Final result');
+      expect(result).toHaveTextContent("It's a tie!");
+      expect(screen.getByTestId('battle-final-score')).toHaveTextContent(
+        `🦊 ${totals[0]} – ${totals[1]} 🐼`,
+      );
+      expect(screen.queryByTestId('battle-countdown')).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'Start battle' })).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: 'End battle early' })).not.toBeInTheDocument();
+
+      if (expectedEmpty) {
+        expect(screen.getByText('No one has picked a side yet.')).toBeInTheDocument();
+      } else {
+        expect(screen.getByTestId('battle-count-0')).toHaveTextContent('2 players');
+        expect(screen.getByTestId('battle-count-1')).toHaveTextContent('2 players');
+        expect(screen.getByTestId('battle-participant-total-par-1')).toHaveTextContent('2 taps');
+        expect(screen.getByTestId('battle-participant-total-par-4')).toHaveTextContent('2 taps');
+      }
+      expect(controlRequests(mockApi)).toEqual([]);
+    },
+  );
+
+  it('shows a battle action error, refetches the host state, and recovers on retry', async () => {
+    const user = userEvent.setup();
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 's-battle-retry',
+          experience_title: 'Battle Race',
+          status: 'live',
+          join_code: 'RCE234',
+          revision: 1,
+          blocks: [
+            {
+              id: 'battle-1',
+              type: 'emoji_battle',
+              position: 0,
+              state: 'open',
+              config: { title: 'Race', emojis: ['⚡', '🌊'] },
+            },
+          ],
+        },
+      ],
+    });
+    mockApi.forceError({
+      method: 'POST',
+      pathIncludes: '/api/v1/sessions/s-battle-retry/control',
+      status: 409,
+      code: 'already_started',
+      message: 'This battle has already started.',
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/s-battle-retry/control']);
+
+    await screen.findByRole('heading', { level: 1, name: 'Battle Race' });
+    await user.click(screen.getByRole('button', { name: 'Start battle' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('This battle has already started.');
+    const detailGets = () =>
+      mockApi.requests.filter(
+        (request) => request.method === 'GET' && request.path === '/api/v1/sessions/s-battle-retry',
+      );
+    await waitFor(() => expect(detailGets().length).toBeGreaterThanOrEqual(2));
+    expect(screen.getByRole('button', { name: 'Start battle' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Start battle' }));
+    await screen.findByRole('button', { name: 'End battle early' });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(screen.getByTestId('battle-countdown-number')).toHaveTextContent('3');
+    expect(controlRequests(mockApi)).toEqual(['open', 'open']);
+  });
+
   it('shows an action error, refetches the host state, and recovers on retry', async () => {
     const user = userEvent.setup();
     const mockApi = new MockApi({

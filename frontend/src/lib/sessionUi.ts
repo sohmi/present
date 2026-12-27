@@ -12,6 +12,9 @@ export const BLOCK_STATE_LABEL: Record<BlockState, string> = {
   open: 'Open',
   closed: 'Closed',
   revealed: 'Revealed',
+  ready: 'Ready',
+  active: 'Active',
+  finalized: 'Finalized',
 };
 
 export function formatSessionTime(iso: string | null): string | null {

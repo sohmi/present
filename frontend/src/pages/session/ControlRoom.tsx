@@ -7,6 +7,7 @@ import { PollBars } from '../../components/PollBars';
 import { SessionStatusBadge } from '../../components/SessionStatusBadge';
 import {
   ApiError,
+  type BattlePhase,
   type HostBlock,
   type HostParticipant,
   type HostSessionState,
@@ -136,6 +137,182 @@ function LiveTally({ block, stat }: { block: HostBlock; stat: PollStat | undefin
           ariaLabel="Live poll tally"
         />
       </div>
+    </section>
+  );
+}
+
+const BATTLE_PHASE_LABEL: Record<BattlePhase, string> = {
+  pending: 'Pending',
+  open: 'Side selection open',
+  ready: 'Get ready',
+  active: 'Battle live',
+  grace: 'Grace period',
+  finalized: 'Finalized',
+};
+
+function isTickingBattlePhase(phase: BattlePhase): boolean {
+  return phase === 'ready' || phase === 'active' || phase === 'grace';
+}
+
+function BattleCountdown({ phase, remainingMs }: { phase: BattlePhase; remainingMs: number }) {
+  const [remaining, setRemaining] = useState(remainingMs);
+  useEffect(() => {
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setRemaining(Math.max(0, remainingMs - (Date.now() - startedAt)));
+    }, 100);
+    return () => window.clearInterval(timer);
+  }, [remainingMs]);
+  const seconds = Math.max(0, Math.ceil(remaining / 1000));
+
+  return (
+    <div
+      data-testid="battle-countdown"
+      className="rounded-card border border-purple bg-purple-soft px-4 py-2 text-center"
+    >
+      <p className="text-xs font-bold uppercase tracking-[0.14em] text-purple-ink">
+        {phase === 'ready' ? 'Get ready' : phase === 'grace' ? 'Final second' : 'Time left'}
+      </p>
+      <p
+        data-testid="battle-countdown-number"
+        className="font-display text-3xl font-extrabold leading-tight text-purple-ink"
+      >
+        {seconds}
+      </p>
+      <p className="text-[10px] font-bold uppercase tracking-[0.14em] text-ink-muted">seconds</p>
+    </div>
+  );
+}
+
+function LiveBattle({ block }: { block: HostBlock }) {
+  const emojis = block.emojis ?? (block.type === 'emoji_battle' ? block.config.emojis : []);
+  const leftEmoji = emojis[0] ?? '';
+  const rightEmoji = emojis[1] ?? '';
+  const phase: BattlePhase = block.phase ?? (block.state as BattlePhase);
+  const serverRemaining = block.remaining_ms ?? null;
+  const ticking = isTickingBattlePhase(phase);
+  const totals = [block.totals?.[0] ?? 0, block.totals?.[1] ?? 0];
+  const counts = [block.participant_counts?.[0] ?? 0, block.participant_counts?.[1] ?? 0];
+  const participants = block.participants ?? [];
+  const finalized = phase === 'finalized' || block.state === 'finalized';
+  const winnerSide =
+    block.winner_side !== undefined
+      ? block.winner_side
+      : totals[0] === totals[1]
+        ? null
+        : totals[0] > totals[1]
+          ? 0
+          : 1;
+  const resultTitle =
+    winnerSide === 0
+      ? `${leftEmoji} wins!`
+      : winnerSide === 1
+        ? `${rightEmoji} wins!`
+        : "It's a tie!";
+
+  return (
+    <section
+      aria-label="Live battle"
+      data-testid="live-battle"
+      className="rounded-card border border-line bg-surface p-5 shadow-soft"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h3 className="font-display text-lg font-bold">Live battle</h3>
+          <p data-testid="battle-phase" className="mt-1 text-sm font-semibold text-ink-muted">
+            {BATTLE_PHASE_LABEL[phase]}
+          </p>
+        </div>
+        {ticking && serverRemaining !== null ? (
+          <BattleCountdown
+            key={`${phase}:${serverRemaining}`}
+            phase={phase}
+            remainingMs={serverRemaining}
+          />
+        ) : null}
+      </div>
+
+      <div className="mt-4 grid grid-cols-2 gap-3">
+        {[0, 1].map((side) => (
+          <div
+            key={side}
+            data-testid={`battle-side-${side}`}
+            className="rounded-card border border-line bg-cream px-3 py-4 text-center"
+          >
+            <span aria-hidden="true" className="block text-4xl leading-none">
+              {side === 0 ? leftEmoji : rightEmoji}
+            </span>
+            <span className="mt-1 block text-xs font-bold uppercase tracking-[0.14em] text-purple-ink">
+              Side {side === 0 ? 'A' : 'B'}
+            </span>
+            <span
+              data-testid={`battle-total-${side}`}
+              className="mt-1 block font-display text-3xl font-extrabold"
+            >
+              {totals[side]}
+            </span>
+            <span className="block text-xs font-semibold text-ink-muted">taps</span>
+            <span
+              data-testid={`battle-count-${side}`}
+              className="mt-1 block text-xs font-semibold text-ink-muted"
+            >
+              {counts[side]} {counts[side] === 1 ? 'player' : 'players'}
+            </span>
+          </div>
+        ))}
+      </div>
+
+      {finalized ? (
+        <div
+          role="status"
+          data-testid="battle-result"
+          className="mt-4 rounded-card border border-purple bg-purple-soft px-4 py-4 text-center"
+        >
+          <p className="text-xs font-bold uppercase tracking-[0.14em] text-purple-ink">
+            Final result
+          </p>
+          <p className="mt-1 font-display text-2xl font-extrabold text-purple-ink">{resultTitle}</p>
+          <p data-testid="battle-final-score" className="mt-1 text-sm font-semibold text-ink">
+            {leftEmoji} {totals[0]} – {totals[1]} {rightEmoji}
+          </p>
+        </div>
+      ) : null}
+
+      <section aria-label="Battle players" className="mt-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h4 className="font-display text-base font-bold">Players</h4>
+          <span className="rounded-pill bg-purple-soft px-3 py-1 text-xs font-bold text-purple-ink">
+            Host only
+          </span>
+        </div>
+        {participants.length === 0 ? (
+          <p className="mt-2 text-sm text-ink-muted">No one has picked a side yet.</p>
+        ) : (
+          <ul data-testid="battle-participants" className="mt-2 space-y-2">
+            {participants.map((participant) => (
+              <li
+                key={participant.participant_id}
+                data-testid={`battle-participant-${participant.participant_id}`}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-card border border-line bg-cream px-3 py-2 text-sm"
+              >
+                <span className="min-w-0 break-words font-semibold">
+                  {participant.display_name || 'Participant'}
+                </span>
+                <span className="shrink-0 text-xs font-bold text-ink-muted">
+                  {participant.side === 0 ? leftEmoji : rightEmoji}{' '}
+                  {participant.side === 0 ? 'Side A' : 'Side B'} ·{' '}
+                  <span
+                    data-testid={`battle-participant-total-${participant.participant_id}`}
+                    className="text-purple-ink"
+                  >
+                    {participant.total} taps
+                  </span>
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
     </section>
   );
 }
@@ -366,6 +543,51 @@ export function ControlRoom() {
       );
     }
   }
+  if (status === 'live' && currentBlock?.type === 'emoji_battle') {
+    if (currentBlock.state === 'pending') {
+      contextualActions.push(
+        <button
+          key="open-battle"
+          type="button"
+          onClick={() => void runAction('open')}
+          disabled={isPending}
+          className={primaryButtonClass}
+        >
+          Open battle
+        </button>,
+      );
+    }
+    if (currentBlock.state === 'open') {
+      contextualActions.push(
+        <button
+          key="start-battle"
+          type="button"
+          onClick={() => void runAction('open')}
+          disabled={isPending}
+          className={primaryButtonClass}
+        >
+          Start battle
+        </button>,
+      );
+    }
+    if (
+      currentBlock.state === 'open' ||
+      currentBlock.state === 'ready' ||
+      currentBlock.state === 'active'
+    ) {
+      contextualActions.push(
+        <button
+          key="end-battle"
+          type="button"
+          onClick={() => void runAction('reveal')}
+          disabled={isPending}
+          className={secondaryButtonClass}
+        >
+          End battle early
+        </button>,
+      );
+    }
+  }
   if (status === 'paused') {
     contextualActions.push(
       <button
@@ -563,6 +785,14 @@ export function ControlRoom() {
                   current.
                 </p>
               ) : null}
+              {status === 'live' &&
+              currentBlock?.type === 'emoji_battle' &&
+              currentBlock.state === 'finalized' ? (
+                <p className="mt-3 text-sm font-semibold text-purple-ink">
+                  Battle finished. Final results stay on participant and Present screens while this
+                  block stays current.
+                </p>
+              ) : null}
               <div className="mt-5 flex flex-wrap items-center gap-3 border-t border-line pt-4">
                 {confirmingEnd ? (
                   <>
@@ -628,6 +858,8 @@ export function ControlRoom() {
               <div className="space-y-5">
                 {currentBlock.type === 'poll' ? (
                   <LiveTally block={currentBlock} stat={snapshot.poll_stats[currentBlock.id]} />
+                ) : currentBlock.type === 'emoji_battle' ? (
+                  <LiveBattle key={currentBlock.id} block={currentBlock} />
                 ) : (
                   <div className="rounded-card border border-line bg-surface p-5 shadow-soft">
                     <h3 className="font-display text-lg font-bold">State</h3>

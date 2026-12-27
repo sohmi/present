@@ -89,6 +89,9 @@ describe('session UI helpers', () => {
       open: 'Open',
       closed: 'Closed',
       revealed: 'Revealed',
+      ready: 'Ready',
+      active: 'Active',
+      finalized: 'Finalized',
     });
     expect(formatSessionTime(null)).toBeNull();
     expect(formatSessionTime('not-a-date')).toBe('not-a-date');
