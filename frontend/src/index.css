@@ -124,6 +124,19 @@
     }
   }
 
+  @keyframes lobby-count-bounce {
+    0%,
+    100% {
+      transform: scale(1);
+    }
+    35% {
+      transform: scale(1.18);
+    }
+    65% {
+      transform: scale(0.96);
+    }
+  }
+
   .block-enter {
     animation: block-enter var(--motion-base) var(--ease-out-soft);
   }
@@ -155,6 +168,10 @@
   .reveal-winner-pop {
     animation: winner-pop 420ms var(--ease-out-soft) backwards;
   }
+
+  .lobby-count-bounce {
+    animation: lobby-count-bounce 420ms var(--ease-out-soft);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -174,7 +191,8 @@
   .poll-bar-fill-static,
   .reveal-count,
   .confetti-piece,
-  .reveal-winner-pop {
+  .reveal-winner-pop,
+  .lobby-count-bounce {
     animation: none !important;
     transition: none !important;
   }

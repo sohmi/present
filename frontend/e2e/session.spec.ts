@@ -130,7 +130,11 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   await expect(presentPage.getByTestId('present-lobby')).toHaveClass(/block-enter/);
   await expect(presentPage.getByTestId('present-join-card')).toHaveClass(/bg-white\/\[0\.06\]/);
   await expect(presentPage.getByTestId('present-join-code')).toHaveClass(/text-\[#FFD23F\]/);
-  // Reduced motion disables the lobby entrance animation.
+  await expect(presentPage.getByTestId('present-player-count')).toHaveText('0 players in');
+  await expect(presentPage.getByTestId('present-player-count')).not.toHaveClass(
+    /lobby-count-bounce/,
+  );
+  // Reduced motion disables the lobby entrance animation and keeps the count still.
   await presentPage.emulateMedia({ reducedMotion: 'reduce' });
   await expect
     .poll(() =>
@@ -139,7 +143,6 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
         .evaluate((element) => getComputedStyle(element).animationName),
     )
     .toBe('none');
-  await presentPage.emulateMedia({ reducedMotion: 'no-preference' });
 
   // Two independent phone browser contexts join: one via the link, one via /join.
   const phoneAContext = await browser.newContext({
@@ -177,7 +180,21 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   await expect(phoneA.getByTestId('participant-screen')).toHaveClass(/bg-\[#15102B\]/);
   await expect(phoneA.getByTestId('participant-lobby')).toHaveClass(/block-enter/);
   await expect(phoneA.getByText('Waiting for the host to start')).toBeVisible();
+  // The count rises while reduced motion is active: no bounce is applied.
+  await expect(presentPage.getByTestId('present-player-count')).toHaveText('1 players in');
+  await expect(presentPage.getByTestId('present-player-count')).not.toHaveClass(
+    /lobby-count-bounce/,
+  );
+  await expect
+    .poll(() =>
+      presentPage
+        .getByTestId('present-player-count')
+        .evaluate((element) => getComputedStyle(element).animationName),
+    )
+    .toBe('none');
+  await expect(presentPage.getByText('Asha', { exact: true })).toHaveCount(0);
 
+  await presentPage.emulateMedia({ reducedMotion: 'no-preference' });
   await phoneB.goto('/join');
   await expect(phoneB.getByRole('heading', { level: 1, name: 'Join a session' })).toBeVisible();
   const codeInput = phoneB.getByLabel('Join code', { exact: true });
@@ -188,6 +205,17 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   await expect(phoneB).toHaveURL(/\/participant$/);
   await expect(phoneB.getByTestId('participant-lobby')).toBeVisible();
   await expect(phoneB.getByText('Waiting for the host to start')).toBeVisible();
+  // With motion allowed, the second join bounces the count and names stay private.
+  await expect(presentPage.getByTestId('present-player-count')).toHaveText('2 players in');
+  await expect(presentPage.getByTestId('present-player-count')).toHaveClass(/lobby-count-bounce/);
+  await expect
+    .poll(() =>
+      presentPage
+        .getByTestId('present-player-count')
+        .evaluate((element) => getComputedStyle(element).animationName),
+    )
+    .toContain('lobby-count-bounce');
+  await expect(presentPage.getByText('Ben', { exact: true })).toHaveCount(0);
 
   // Phones have no navigation, voting controls or text inputs in the lobby.
   for (const phone of [phoneA, phoneB]) {

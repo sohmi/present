@@ -12,6 +12,7 @@ function snapshot(
     experience_title: 'Quiz',
     join_code: 'ABC234',
     join_url: 'http://localhost:3000/s/ABC234',
+    participant_count: 0,
     status: 'live',
     revision: 1,
     current_block_id: 'poll-1',

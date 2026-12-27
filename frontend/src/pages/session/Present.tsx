@@ -1,4 +1,4 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Link, useParams } from 'react-router-dom';
 
@@ -8,6 +8,7 @@ import { SessionStatusBadge } from '../../components/SessionStatusBadge';
 import { ApiError, type PublicSessionState } from '../../lib/api';
 import { usePresent } from '../../lib/sessions';
 import { usePollRevealSignal } from '../../lib/usePollRevealSignal';
+import { usePrefersReducedMotion } from '../../lib/usePrefersReducedMotion';
 import { useRevisionedSocket, type SnapshotDelivery } from '../../lib/ws';
 
 interface LivePublicState {
@@ -19,9 +20,22 @@ export function Present() {
   const { id } = useParams<{ id: string }>();
   const sessionId = id ?? '';
   const presentQuery = usePresent(id);
+  const reducedMotion = usePrefersReducedMotion();
   const [live, setLive] = useState<LivePublicState | null>(null);
   const currentState = live && live.sessionId === sessionId ? live.snapshot : null;
   const { signal: revealSignal, observeSnapshot } = usePollRevealSignal(sessionId, currentState);
+  const participantCount =
+    currentState?.participant_count ?? presentQuery.data?.participant_count ?? 0;
+  const [bounceToken, setBounceToken] = useState(0);
+  const previousParticipantCount = useRef<number | null>(null);
+
+  useEffect(() => {
+    const previous = previousParticipantCount.current;
+    previousParticipantCount.current = participantCount;
+    if (previous !== null && participantCount > previous && !reducedMotion) {
+      setBounceToken((token) => token + 1);
+    }
+  }, [participantCount, reducedMotion]);
 
   const handleSnapshot = useCallback(
     (snapshot: PublicSessionState, delivery: SnapshotDelivery) => {
@@ -183,6 +197,22 @@ export function Present() {
               </h1>
               <p className="mt-4 text-xl text-white/75 sm:text-2xl">
                 Waiting for the host to begin. Join now with the code or QR below.
+              </p>
+              <p
+                aria-live="polite"
+                className="mt-4 font-display text-2xl font-extrabold text-[#8CF26B] sm:text-3xl"
+              >
+                <span
+                  key={bounceToken}
+                  data-testid="present-player-count"
+                  className={
+                    bounceToken > 0 && !reducedMotion
+                      ? 'lobby-count-bounce inline-block'
+                      : 'inline-block'
+                  }
+                >
+                  {participantCount} players in
+                </span>
               </p>
             </div>
 

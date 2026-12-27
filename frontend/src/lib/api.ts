@@ -160,6 +160,7 @@ export interface PublicSessionState {
   experience_title: string;
   join_code: string;
   join_url: string;
+  participant_count: number;
   status: SessionStatus;
   revision: number;
   current_block_id: string | null;
@@ -192,6 +193,7 @@ export interface PresentInfo {
   session_id: string;
   join_code: string;
   join_url: string;
+  participant_count: number;
 }
 
 export interface ParticipantInfo {

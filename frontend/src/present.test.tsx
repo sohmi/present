@@ -111,6 +111,8 @@ describe('Present screen', () => {
     );
     expect(screen.getByTestId('present-join-code')).toHaveTextContent('K7M2QX');
     expect(screen.getByTestId('present-join-code')).toHaveClass('text-[#FFD23F]');
+    expect(screen.getByTestId('present-player-count')).toHaveTextContent('0 players in');
+    expect(screen.getByTestId('present-player-count')).not.toHaveClass('lobby-count-bounce');
     expect(screen.queryByTestId('present-header-join')).not.toBeInTheDocument();
 
     // Host starts the session without a current block yet: the waiting screen is dark too.
@@ -763,6 +765,99 @@ describe('Present screen', () => {
     expect(screen.getByTestId('present-battle-tug-marker').style.left).toBe('30.8%');
     expect(screen.queryByTestId('present-battle-confetti')).not.toBeInTheDocument();
     vi.useRealTimers();
+  });
+
+  it('shows the live lobby count, bounces when it increases, and never exposes names', async () => {
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 's3',
+          experience_title: 'Count Warmup',
+          status: 'lobby',
+          join_code: 'COUNT2',
+          revision: 0,
+          blocks: [
+            {
+              id: 'b1',
+              type: 'welcome',
+              position: 0,
+              config: { title: 'Welcome', body: 'Hello' },
+            },
+          ],
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/s3/present']);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('present-join-code')).toHaveTextContent('COUNT2'),
+    );
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s3')));
+    expect(screen.getByTestId('present-player-count')).toHaveTextContent('0 players in');
+    expect(screen.getByTestId('present-player-count')).not.toHaveClass('lobby-count-bounce');
+
+    mockApi.addParticipant('s3', { display_name: 'Ada Lovelace' });
+    mockApi.addParticipant('s3', { display_name: 'Bo Chen' });
+    const session = mockApi.sessions[0];
+    session.revision = 1;
+    const snapshot = mockApi.publicState('s3');
+    expect(snapshot.participant_count).toBe(2);
+    expect(snapshot).not.toHaveProperty('participants');
+    expect(JSON.stringify(snapshot)).not.toContain('Ada Lovelace');
+    expect(JSON.stringify(snapshot)).not.toContain('Bo Chen');
+
+    act(() => socket.emit(snapshot));
+    expect(screen.getByTestId('present-player-count')).toHaveTextContent('2 players in');
+    expect(screen.getByTestId('present-player-count')).toHaveClass('lobby-count-bounce');
+    expect(screen.queryByText('Ada Lovelace')).not.toBeInTheDocument();
+    expect(screen.queryByText('Bo Chen')).not.toBeInTheDocument();
+  });
+
+  it('updates the lobby count without bouncing when reduced motion is requested', async () => {
+    stubReducedMotion(true);
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 's4',
+          experience_title: 'Calm Lobby',
+          status: 'lobby',
+          join_code: 'CALM24',
+          revision: 0,
+          blocks: [
+            {
+              id: 'b1',
+              type: 'welcome',
+              position: 0,
+              config: { title: 'Welcome', body: 'Hello' },
+            },
+          ],
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/s4/present']);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('present-join-code')).toHaveTextContent('CALM24'),
+    );
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s4')));
+    expect(screen.getByTestId('present-player-count')).toHaveTextContent('0 players in');
+
+    mockApi.addParticipant('s4', { display_name: 'Ada' });
+    const session = mockApi.sessions[0];
+    session.revision = 1;
+    act(() => socket.emit(mockApi.publicState('s4')));
+    expect(screen.getByTestId('present-player-count')).toHaveTextContent('1 players in');
+    expect(screen.getByTestId('present-player-count')).not.toHaveClass('lobby-count-bounce');
   });
 
   it('shows a load error for unknown sessions', async () => {

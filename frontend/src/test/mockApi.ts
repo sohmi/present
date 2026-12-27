@@ -845,6 +845,7 @@ export class MockApi {
       experience_title: session.experience_title,
       join_code: session.join_code,
       join_url: this.joinUrl(session.join_code),
+      participant_count: session.participants.length,
       status: session.status,
       revision: session.revision,
       current_block_id: session.current_block_id,
@@ -1387,6 +1388,7 @@ export class MockApi {
         session_id: session.id,
         join_code: session.join_code,
         join_url: this.joinUrl(session.join_code),
+        participant_count: session.participants.length,
       });
     }
 
