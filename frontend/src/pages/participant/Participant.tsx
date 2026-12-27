@@ -15,7 +15,6 @@ import {
   type SubmitResponseInput,
   type SubmitResponseResult,
 } from '../../lib/api';
-import { blockStageClass } from '../../lib/blockUi';
 import { participantMeKey, useParticipantMe, useSubmitResponse } from '../../lib/sessions';
 import { usePollRevealSignal } from '../../lib/usePollRevealSignal';
 import { useRevisionedSocket, type SnapshotDelivery } from '../../lib/ws';
@@ -126,8 +125,8 @@ export function Participant() {
 
   if (participantQuery.isPending) {
     return (
-      <div className="grid min-h-dvh place-items-center bg-cream px-5 text-ink">
-        <p role="status" className="text-sm font-semibold text-ink-muted">
+      <div className="grid min-h-dvh place-items-center bg-[#15102B] px-5 text-white">
+        <p role="status" className="text-sm font-semibold text-white/75">
           Loading your session…
         </p>
       </div>
@@ -138,16 +137,24 @@ export function Participant() {
     const unauthorized =
       participantQuery.error instanceof ApiError && participantQuery.error.status === 401;
     return (
-      <div className="min-h-dvh bg-cream text-ink">
-        <main className="mx-auto grid min-h-dvh w-full max-w-md place-items-center px-5 py-12">
-          <div className="w-full rounded-lg border border-line bg-surface p-6 text-center shadow-card sm:p-8">
-            <p className="text-xs font-bold uppercase tracking-[0.16em] text-primary-strong">
+      <div className="relative isolate min-h-dvh overflow-hidden bg-[#15102B] text-white">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-[#7C5CBF] opacity-30 blur-3xl"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -bottom-28 -left-24 h-64 w-64 rounded-full bg-[#FFD23F] opacity-10 blur-3xl"
+        />
+        <main className="relative z-10 mx-auto grid min-h-dvh w-full max-w-md place-items-center px-5 py-12">
+          <div className="w-full rounded-lg2 border-2 border-[#D7A8FF]/50 bg-white/[0.06] p-6 text-center shadow-card sm:p-8">
+            <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#D7A8FF]">
               Participant
             </p>
-            <h1 className="mt-2 font-display text-2xl font-extrabold">
+            <h1 className="mt-2 font-display text-2xl font-extrabold text-white">
               {unauthorized ? "You haven't joined a session yet" : 'We could not load your session'}
             </h1>
-            <p className="mt-2 text-sm leading-relaxed text-ink-muted">
+            <p className="mt-2 text-sm leading-relaxed text-white/70">
               {unauthorized
                 ? 'Open the join link from the Present screen or enter the session code to join.'
                 : 'Check your connection and try again.'}
@@ -156,7 +163,7 @@ export function Participant() {
               {unauthorized ? (
                 <Link
                   to="/join"
-                  className="inline-flex min-h-12 items-center justify-center rounded-pill bg-primary px-6 text-sm font-bold text-ink shadow-soft transition-colors duration-150 hover:bg-primary-soft"
+                  className="inline-flex min-h-12 items-center justify-center rounded-pill bg-[#FFD23F] px-6 text-sm font-bold text-[#15102B] shadow-soft transition-colors duration-150 hover:bg-[#FFE07A] motion-reduce:transition-none"
                 >
                   Join a session
                 </Link>
@@ -164,7 +171,7 @@ export function Participant() {
                 <button
                   type="button"
                   onClick={() => void participantQuery.refetch()}
-                  className="inline-flex min-h-12 items-center justify-center rounded-pill bg-primary px-6 text-sm font-bold text-ink shadow-soft transition-colors duration-150 hover:bg-primary-soft"
+                  className="inline-flex min-h-12 items-center justify-center rounded-pill bg-[#FFD23F] px-6 text-sm font-bold text-[#15102B] shadow-soft transition-colors duration-150 hover:bg-[#FFE07A] motion-reduce:transition-none"
                 >
                   Try again
                 </button>
@@ -238,39 +245,20 @@ export function Participant() {
     void participantQuery.refetch();
   };
 
-  const onDarkStage = state.status !== 'ended' && state.status !== 'lobby' && currentBlock !== null;
-  const backgroundClass =
-    state.status === 'ended'
-      ? 'bg-neutral-soft text-ink'
-      : state.status === 'lobby'
-        ? 'bg-sky-soft text-ink'
-        : currentBlock
-          ? blockStageClass[currentBlock.type]
-          : state.status === 'paused'
-            ? 'bg-sunflower-soft text-ink'
-            : 'bg-cream text-ink';
-
   return (
-    <div className={`flex min-h-dvh flex-col ${backgroundClass}`}>
+    <div
+      data-testid="participant-screen"
+      className="flex min-h-dvh flex-col bg-[#15102B] text-white"
+    >
       <header className="relative z-20 flex shrink-0 items-center justify-between gap-3 px-4 py-3 sm:px-8">
         <div className="min-w-0">
-          <p
-            className={`text-[11px] font-bold uppercase tracking-[0.16em] ${
-              onDarkStage ? 'text-white/70' : 'text-ink-muted'
-            }`}
-          >
+          <p className="text-[11px] font-bold uppercase tracking-[0.16em] text-white/70">
             Participant
           </p>
-          <p className="truncate font-display text-base font-bold sm:text-lg">
+          <p className="truncate font-display text-base font-bold text-white sm:text-lg">
             {participant.display_name}
           </p>
-          <p
-            className={`truncate text-xs font-semibold ${
-              onDarkStage ? 'text-white/70' : 'text-ink-muted'
-            }`}
-          >
-            {state.experience_title}
-          </p>
+          <p className="truncate text-xs font-semibold text-white/70">{state.experience_title}</p>
         </div>
         <SessionStatusBadge status={state.status} />
       </header>
@@ -288,14 +276,25 @@ export function Participant() {
         {state.status === 'ended' ? (
           <section
             role="status"
-            className="block-enter flex flex-1 flex-col items-center justify-center px-6 py-12 text-center"
+            data-testid="participant-ended"
+            className="block-enter relative isolate flex flex-1 flex-col items-center justify-center overflow-hidden px-6 py-12 text-center"
           >
-            <p className="text-balance font-display text-4xl font-extrabold text-neutral-ink sm:text-5xl">
-              This session has ended.
-            </p>
-            <p className="mt-3 text-lg text-neutral-ink">
-              Thanks for taking part, {participant.display_name}.
-            </p>
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-[#7C5CBF] opacity-30 blur-3xl"
+            />
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute -bottom-28 -left-24 h-64 w-64 rounded-full bg-[#FFD23F] opacity-10 blur-3xl"
+            />
+            <div className="relative z-10 flex flex-col items-center">
+              <p className="text-balance font-display text-4xl font-extrabold text-white sm:text-5xl">
+                This session has ended.
+              </p>
+              <p className="mt-3 text-lg text-white/75">
+                Thanks for taking part, {participant.display_name}.
+              </p>
+            </div>
           </section>
         ) : (
           <>
@@ -314,18 +313,29 @@ export function Participant() {
             {state.status === 'lobby' ? (
               <section
                 data-testid="participant-lobby"
-                className="block-enter flex flex-1 flex-col items-center justify-center px-6 py-10 text-center"
+                className="block-enter relative isolate flex flex-1 flex-col items-center justify-center overflow-hidden px-6 py-10 text-center"
               >
-                <p className="text-base font-extrabold uppercase tracking-[0.2em] text-sky-ink">
-                  You&apos;re in!
-                </p>
-                <h1 className="mt-4 max-w-2xl text-balance font-display text-4xl font-extrabold leading-tight sm:text-6xl">
-                  Waiting for the host to start
-                </h1>
-                <p className="mt-5 max-w-lg text-lg leading-relaxed text-ink-muted sm:text-xl">
-                  Joined as <span className="font-bold text-ink">{participant.display_name}</span>.
-                  Keep this page open — it follows the host automatically.
-                </p>
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-[#7C5CBF] opacity-30 blur-3xl"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-28 -left-24 h-64 w-64 rounded-full bg-[#FFD23F] opacity-10 blur-3xl"
+                />
+                <div className="relative z-10 flex flex-col items-center">
+                  <p className="rounded-pill border border-[#FFD23F]/50 bg-[#FFD23F]/10 px-4 py-1.5 text-sm font-extrabold uppercase tracking-[0.2em] text-[#FFD23F]">
+                    You&apos;re in!
+                  </p>
+                  <h1 className="mt-4 max-w-2xl text-balance font-display text-4xl font-extrabold leading-tight text-white sm:text-6xl">
+                    Waiting for the host to start
+                  </h1>
+                  <p className="mt-5 max-w-lg text-lg leading-relaxed text-white/75 sm:text-xl">
+                    Joined as{' '}
+                    <span className="font-bold text-[#FFD23F]">{participant.display_name}</span>.
+                    Keep this page open — it follows the host automatically.
+                  </p>
+                </div>
               </section>
             ) : null}
 
@@ -362,13 +372,26 @@ export function Participant() {
                 />
               )
             ) : state.status === 'live' ? (
-              <section className="block-enter flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
-                <p className="font-display text-3xl font-extrabold sm:text-4xl">
-                  Nothing to show yet
-                </p>
-                <p className="mt-3 max-w-md text-lg text-ink-muted">
-                  This screen will follow along when the host shares the next block.
-                </p>
+              <section
+                data-testid="participant-waiting"
+                className="block-enter relative isolate flex flex-1 flex-col items-center justify-center overflow-hidden px-6 py-12 text-center"
+              >
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-[#7C5CBF] opacity-30 blur-3xl"
+                />
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute -bottom-28 -left-24 h-64 w-64 rounded-full bg-[#FFD23F] opacity-10 blur-3xl"
+                />
+                <div className="relative z-10 flex flex-col items-center">
+                  <p className="font-display text-3xl font-extrabold text-white sm:text-4xl">
+                    Nothing to show yet
+                  </p>
+                  <p className="mt-3 max-w-md text-lg text-white/75">
+                    This screen will follow along when the host shares the next block.
+                  </p>
+                </div>
               </section>
             ) : null}
           </>

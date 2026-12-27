@@ -6,21 +6,34 @@ import { useJoinSession, useParticipantMe } from '../../lib/sessions';
 import { joinErrorMessage } from '../../lib/sessionUi';
 
 const inputClass =
-  'mt-1.5 min-h-12 w-full rounded-card border border-line bg-cream px-4 text-base text-ink outline-none transition-colors duration-150 focus:border-primary';
+  'mt-1.5 min-h-12 w-full rounded-card border border-white/20 bg-[#0F0B22] px-4 text-base text-white outline-none transition-colors duration-150 placeholder:text-white/35 focus:border-[#FFD23F] motion-reduce:transition-none';
 
 function JoinShell({ children }: { children: ReactNode }) {
   return (
-    <div className="min-h-screen bg-cream text-ink">
-      <header className="mx-auto flex w-full max-w-shell items-center justify-between gap-4 px-5 py-5 sm:px-8">
-        <Brand />
-        <Link
-          to="/"
-          className="rounded-pill px-3 py-2 text-sm font-semibold text-ink-muted transition-colors duration-150 hover:text-ink"
-        >
-          Home
-        </Link>
-      </header>
-      <main className="mx-auto w-full max-w-md px-5 pb-16 pt-4 sm:px-8">{children}</main>
+    <div
+      data-testid="join-screen"
+      className="relative isolate min-h-screen overflow-hidden bg-[#15102B] text-white"
+    >
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-[#7C5CBF] opacity-30 blur-3xl sm:h-96 sm:w-96"
+      />
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute -bottom-28 -left-24 h-64 w-64 rounded-full bg-[#FFD23F] opacity-10 blur-3xl sm:h-80 sm:w-80"
+      />
+      <div className="relative z-10">
+        <header className="mx-auto flex w-full max-w-shell items-center justify-between gap-4 px-5 py-5 sm:px-8">
+          <Brand onDark />
+          <Link
+            to="/"
+            className="rounded-pill px-3 py-2 text-sm font-semibold text-white/70 transition-colors duration-150 hover:bg-white/10 hover:text-white motion-reduce:transition-none"
+          >
+            Home
+          </Link>
+        </header>
+        <main className="mx-auto w-full max-w-md px-5 pb-16 pt-4 sm:px-8">{children}</main>
+      </div>
     </div>
   );
 }
@@ -40,8 +53,8 @@ export function Join() {
   if (participantQuery.isPending) {
     return (
       <JoinShell>
-        <div className="rounded-lg border border-line bg-surface p-8 text-center shadow-card">
-          <p role="status" className="text-sm font-semibold text-ink-muted">
+        <div className="rounded-lg2 border-2 border-[#D7A8FF]/50 bg-white/[0.06] p-8 text-center shadow-card">
+          <p role="status" className="text-sm font-semibold text-white/75">
             Checking your session…
           </p>
         </div>
@@ -86,19 +99,20 @@ export function Join() {
 
   return (
     <JoinShell>
-      <section className="rounded-lg border border-t-4 border-line border-t-primary bg-surface p-6 shadow-card sm:p-8">
-        <p className="text-xs font-bold uppercase tracking-[0.16em] text-primary-strong">
-          Participant
-        </p>
-        <h1 className="mt-1 font-display text-3xl font-extrabold">Join a session</h1>
-        <p className="mt-2 text-sm leading-relaxed text-ink-muted">
+      <section
+        data-testid="join-card"
+        className="block-enter rounded-lg2 border-2 border-[#D7A8FF]/50 border-t-4 border-t-[#FFD23F] bg-white/[0.06] p-6 shadow-card sm:p-8"
+      >
+        <p className="text-xs font-bold uppercase tracking-[0.16em] text-[#D7A8FF]">Participant</p>
+        <h1 className="mt-1 font-display text-3xl font-extrabold text-white">Join a session</h1>
+        <p className="mt-2 text-sm leading-relaxed text-white/70">
           Enter the code shown on the Present screen and choose the name other people will see.
         </p>
 
         {error ? (
           <div
             role="alert"
-            className="mt-5 rounded-card border border-primary bg-primary-soft px-4 py-3 text-sm font-semibold text-primary-strong"
+            className="mt-5 rounded-card border-2 border-[#FF5C8A] bg-[#FF5C8A]/15 px-4 py-3 text-sm font-semibold text-white"
           >
             {error}
           </div>
@@ -106,7 +120,7 @@ export function Join() {
 
         <form onSubmit={(event) => void handleSubmit(event)} className="mt-5 space-y-4" noValidate>
           <div>
-            <label htmlFor="join-code" className="block text-sm font-bold">
+            <label htmlFor="join-code" className="block text-sm font-bold text-white">
               Join code
             </label>
             <input
@@ -125,7 +139,7 @@ export function Join() {
             />
           </div>
           <div>
-            <label htmlFor="display-name" className="block text-sm font-bold">
+            <label htmlFor="display-name" className="block text-sm font-bold text-white">
               Display name
             </label>
             <input
@@ -140,12 +154,12 @@ export function Join() {
               onChange={(event) => setDisplayName(event.target.value)}
               className={inputClass}
             />
-            <p className="mt-1.5 text-xs text-ink-muted">1–30 characters. Must be unique here.</p>
+            <p className="mt-1.5 text-xs text-white/60">1–30 characters. Must be unique here.</p>
           </div>
           <button
             type="submit"
             disabled={joinMutation.isPending}
-            className="inline-flex min-h-12 w-full items-center justify-center rounded-pill bg-primary px-6 text-base font-bold text-ink shadow-soft transition-colors duration-150 hover:bg-primary-soft disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex min-h-12 w-full items-center justify-center rounded-pill bg-[#FFD23F] px-6 text-base font-bold text-[#15102B] shadow-soft transition-colors duration-150 hover:bg-[#FFE07A] motion-reduce:transition-none disabled:cursor-not-allowed disabled:opacity-60"
           >
             {joinMutation.isPending ? 'Joining…' : 'Join session'}
           </button>

@@ -6,7 +6,6 @@ import { PresentBattle } from '../../components/PresentBattle';
 import { PublicBlockCard } from '../../components/PublicBlockCard';
 import { SessionStatusBadge } from '../../components/SessionStatusBadge';
 import { ApiError, type PublicSessionState } from '../../lib/api';
-import { blockStageClass } from '../../lib/blockUi';
 import { usePresent } from '../../lib/sessions';
 import { usePollRevealSignal } from '../../lib/usePollRevealSignal';
 import { useRevisionedSocket, type SnapshotDelivery } from '../../lib/ws';
@@ -62,31 +61,37 @@ export function Present() {
   if (!joinCode) {
     if (presentQuery.isError) {
       return (
-        <div className="min-h-dvh bg-cream text-ink">
-          <main className="grid min-h-dvh place-items-center px-6 py-12">
-            <div
-              role="alert"
-              className="w-full max-w-md rounded-card border border-primary bg-primary-soft p-6 text-center text-sm font-semibold text-primary-strong"
+        <div className="relative isolate grid min-h-dvh place-items-center overflow-hidden bg-[#15102B] px-6 py-12 text-white">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-24 -top-24 h-72 w-72 rounded-full bg-[#7C5CBF] opacity-30 blur-3xl"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-28 -left-24 h-64 w-64 rounded-full bg-[#FFD23F] opacity-10 blur-3xl"
+          />
+          <div
+            role="alert"
+            className="relative z-10 w-full max-w-md rounded-lg2 border-2 border-[#FF5C8A] bg-[#FF5C8A]/15 p-6 text-center text-sm font-semibold text-white shadow-card"
+          >
+            <p>
+              {presentQuery.error instanceof ApiError
+                ? presentQuery.error.message
+                : 'Could not load this Present screen.'}
+            </p>
+            <Link
+              to="/dashboard"
+              className="mt-4 inline-flex min-h-10 items-center justify-center rounded-pill bg-[#FFD23F] px-4 text-sm font-bold text-[#15102B] transition-colors duration-150 hover:bg-[#FFE07A] motion-reduce:transition-none"
             >
-              <p>
-                {presentQuery.error instanceof ApiError
-                  ? presentQuery.error.message
-                  : 'Could not load this Present screen.'}
-              </p>
-              <Link
-                to="/dashboard"
-                className="mt-4 inline-flex min-h-10 items-center justify-center rounded-pill border border-line bg-surface px-4 text-sm font-bold text-ink hover:border-primary"
-              >
-                Back to dashboard
-              </Link>
-            </div>
-          </main>
+              Back to dashboard
+            </Link>
+          </div>
         </div>
       );
     }
     return (
-      <div className="grid min-h-dvh place-items-center bg-cream px-6 text-ink">
-        <p role="status" className="text-sm font-semibold text-ink-muted">
+      <div className="grid min-h-dvh place-items-center bg-[#15102B] px-6 text-white">
+        <p role="status" className="text-sm font-semibold text-white/75">
           Loading Present screen…
         </p>
       </div>
@@ -95,35 +100,18 @@ export function Present() {
 
   const lobby = status === 'lobby';
   const showHeaderJoin = !lobby;
-  const onDarkStage = status !== 'ended' && !lobby && Boolean(currentBlock);
-  const backgroundClass =
-    state?.status === 'ended'
-      ? 'bg-neutral-soft text-ink'
-      : lobby
-        ? 'bg-sky-soft text-ink'
-        : currentBlock
-          ? blockStageClass[currentBlock.type]
-          : 'bg-cream text-ink';
 
   return (
-    <div className={`flex min-h-dvh flex-col ${backgroundClass}`}>
+    <div data-testid="present-screen" className="flex min-h-dvh flex-col bg-[#15102B] text-white">
       <header className="relative z-20 flex shrink-0 flex-wrap items-center justify-between gap-3 px-5 py-3 sm:px-8">
         <div className="flex flex-wrap items-center gap-3">
-          <p
-            className={`text-xs font-bold uppercase tracking-[0.18em] ${
-              onDarkStage ? 'text-white/70' : 'text-ink-muted'
-            }`}
-          >
+          <p className="text-xs font-bold uppercase tracking-[0.18em] text-white/70">
             Present screen
           </p>
           {status ? <SessionStatusBadge status={status} /> : null}
           <Link
             to={`/sessions/${encodeURIComponent(sessionId)}/control`}
-            className={`rounded-pill px-3 py-2 text-sm font-semibold transition-colors duration-150 ${
-              onDarkStage
-                ? 'text-white/70 hover:bg-white/10 hover:text-white'
-                : 'text-ink-muted hover:bg-surface hover:text-ink'
-            }`}
+            className="rounded-pill px-3 py-2 text-sm font-semibold text-white/70 transition-colors duration-150 hover:bg-white/10 hover:text-white motion-reduce:transition-none"
           >
             Back to control room
           </Link>
@@ -132,20 +120,21 @@ export function Present() {
         {showHeaderJoin ? (
           <aside
             aria-label="Join this session"
-            className="flex items-center gap-3 rounded-card border border-line bg-surface px-4 py-2 text-ink shadow-soft"
+            data-testid="present-header-join"
+            className="flex items-center gap-3 rounded-card border border-[#D7A8FF]/40 bg-white/[0.06] px-4 py-2 text-white shadow-card"
           >
             <div className="text-right">
-              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-sky-ink">
+              <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#D7A8FF]">
                 Join in
               </p>
               <p
                 data-testid="present-join-code"
-                className="font-display text-2xl font-extrabold tracking-[0.14em] sm:text-3xl"
+                className="font-display text-2xl font-extrabold tracking-[0.14em] text-[#FFD23F] sm:text-3xl"
               >
                 {joinCode}
               </p>
               {joinUrl ? (
-                <p className="max-w-[16rem] truncate text-xs font-semibold text-ink-muted sm:max-w-xs">
+                <p className="max-w-[16rem] truncate text-xs font-semibold text-white/65 sm:max-w-xs">
                   {joinUrl}
                 </p>
               ) : null}
@@ -155,14 +144,14 @@ export function Present() {
                 role="img"
                 aria-label={`QR code for ${joinUrl}`}
                 data-testid="present-qr"
-                className="shrink-0 rounded-lg border border-line bg-white p-1.5"
+                className="shrink-0 rounded-lg border border-white/20 bg-white p-1.5"
               >
                 <QRCodeSVG
                   value={joinUrl}
                   size={64}
                   level="M"
                   bgColor="#ffffff"
-                  fgColor="#2b1e16"
+                  fgColor="#15102B"
                 />
               </div>
             ) : null}
@@ -171,36 +160,48 @@ export function Present() {
       </header>
 
       {state && lobby ? (
-        <main className="flex flex-1 items-center justify-center px-5 py-8 sm:px-10">
+        <main className="relative isolate flex flex-1 items-center justify-center overflow-hidden px-5 py-8 sm:px-10">
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -right-28 -top-28 h-80 w-80 rounded-full bg-[#7C5CBF] opacity-30 blur-3xl sm:h-[28rem] sm:w-[28rem]"
+          />
+          <div
+            aria-hidden="true"
+            className="pointer-events-none absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-[#FFD23F] opacity-10 blur-3xl sm:h-96 sm:w-96"
+          />
           <section
             aria-label="Join this session"
-            className="block-enter mx-auto flex w-full max-w-6xl flex-col items-center gap-8"
+            data-testid="present-lobby"
+            className="block-enter relative z-10 mx-auto flex w-full max-w-6xl flex-col items-center gap-8"
           >
             <div className="max-w-4xl text-center">
-              <p className="text-base font-extrabold uppercase tracking-[0.2em] text-sky-ink">
+              <p className="text-base font-extrabold uppercase tracking-[0.2em] text-[#D7A8FF]">
                 Lobby
               </p>
-              <h1 className="mt-3 text-balance font-display text-4xl font-extrabold sm:text-6xl">
+              <h1 className="mt-3 text-balance font-display text-4xl font-extrabold text-white sm:text-6xl">
                 {state.experience_title}
               </h1>
-              <p className="mt-4 text-xl text-ink-muted sm:text-2xl">
+              <p className="mt-4 text-xl text-white/75 sm:text-2xl">
                 Waiting for the host to begin. Join now with the code or QR below.
               </p>
             </div>
 
-            <div className="grid w-full max-w-4xl items-center gap-8 rounded-lg2 border-2 border-sky bg-surface p-6 shadow-card sm:p-8 lg:grid-cols-[1.15fr_0.85fr]">
+            <div
+              data-testid="present-join-card"
+              className="grid w-full max-w-4xl items-center gap-8 rounded-lg2 border-2 border-[#D7A8FF]/60 bg-white/[0.06] p-6 shadow-[0_24px_80px_rgba(0,0,0,0.45)] sm:p-8 lg:grid-cols-[1.15fr_0.85fr]"
+            >
               <div className="text-center lg:text-left">
-                <p className="text-sm font-extrabold uppercase tracking-[0.2em] text-sky-ink">
+                <p className="text-sm font-extrabold uppercase tracking-[0.2em] text-[#D7A8FF]">
                   Join the session
                 </p>
                 <p
                   data-testid="present-join-code"
-                  className="mt-2 break-all font-display text-6xl font-extrabold tracking-[0.12em] text-ink sm:text-7xl lg:text-8xl"
+                  className="mt-2 break-all font-display text-6xl font-extrabold tracking-[0.12em] text-[#FFD23F] sm:text-7xl lg:text-8xl"
                 >
                   {joinCode}
                 </p>
                 {joinUrl ? (
-                  <p className="mt-4 break-all text-base font-semibold text-ink-muted sm:text-lg">
+                  <p className="mt-4 break-all text-base font-semibold text-white/70 sm:text-lg">
                     {joinUrl}
                   </p>
                 ) : null}
@@ -211,18 +212,18 @@ export function Present() {
                     role="img"
                     aria-label={`QR code for ${joinUrl}`}
                     data-testid="present-qr"
-                    className="inline-flex rounded-card border border-line bg-white p-4 shadow-soft"
+                    className="inline-flex rounded-card border-2 border-[#D7A8FF]/50 bg-white p-4 shadow-soft"
                   >
                     <QRCodeSVG
                       value={joinUrl}
                       size={230}
                       level="M"
                       bgColor="#ffffff"
-                      fgColor="#2b1e16"
+                      fgColor="#15102B"
                     />
                   </div>
                 ) : null}
-                <p className="text-center text-base text-ink-muted">
+                <p className="text-center text-base text-white/70">
                   Scan with a phone camera, or open the join link.
                 </p>
               </div>
@@ -232,28 +233,55 @@ export function Present() {
       ) : (
         <main aria-label="Current session content" className="relative flex flex-1 flex-col">
           {!state ? (
-            <section className="block-enter flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
-              <p role="status" className="font-display text-3xl font-extrabold sm:text-5xl">
-                Connecting to the live session…
-              </p>
-              <p className="mt-3 max-w-xl text-lg text-ink-muted sm:text-xl">
-                The join code is ready. Session content will appear as soon as the live connection
-                opens.
-              </p>
+            <section
+              data-testid="present-connecting"
+              className="block-enter relative isolate flex flex-1 flex-col items-center justify-center overflow-hidden px-6 py-12 text-center"
+            >
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -right-28 -top-28 h-80 w-80 rounded-full bg-[#7C5CBF] opacity-30 blur-3xl sm:h-96 sm:w-96"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-[#FFD23F] opacity-10 blur-3xl sm:h-80 sm:w-80"
+              />
+              <div className="relative z-10 flex flex-col items-center">
+                <p
+                  role="status"
+                  className="font-display text-3xl font-extrabold text-white sm:text-5xl"
+                >
+                  Connecting to the live session…
+                </p>
+                <p className="mt-3 max-w-xl text-lg text-white/75 sm:text-xl">
+                  The join code is ready. Session content will appear as soon as the live connection
+                  opens.
+                </p>
+              </div>
             </section>
           ) : null}
 
           {state && status === 'ended' ? (
             <section
               role="status"
-              className="block-enter flex flex-1 flex-col items-center justify-center px-6 py-12 text-center"
+              data-testid="present-ended"
+              className="block-enter relative isolate flex flex-1 flex-col items-center justify-center overflow-hidden px-6 py-12 text-center"
             >
-              <p className="text-base font-extrabold uppercase tracking-[0.2em] text-neutral-ink">
-                Session ended
-              </p>
-              <p className="mt-3 text-balance font-display text-4xl font-extrabold text-neutral-ink sm:text-6xl">
-                This session has ended.
-              </p>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -right-28 -top-28 h-80 w-80 rounded-full bg-[#7C5CBF] opacity-30 blur-3xl sm:h-[28rem] sm:w-[28rem]"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-[#FFD23F] opacity-10 blur-3xl sm:h-96 sm:w-96"
+              />
+              <div className="relative z-10 flex flex-col items-center">
+                <p className="text-base font-extrabold uppercase tracking-[0.2em] text-[#D7A8FF]">
+                  Session ended
+                </p>
+                <p className="mt-3 text-balance font-display text-4xl font-extrabold text-white sm:text-6xl">
+                  This session has ended.
+                </p>
+              </div>
             </section>
           ) : null}
 
@@ -285,13 +313,26 @@ export function Present() {
           ) : null}
 
           {state && status === 'live' && !currentBlock ? (
-            <section className="block-enter flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
-              <p className="font-display text-3xl font-extrabold sm:text-5xl">
-                Nothing on screen yet
-              </p>
-              <p className="mt-3 text-lg text-ink-muted sm:text-xl">
-                The host will show the next block shortly.
-              </p>
+            <section
+              data-testid="present-nothing-yet"
+              className="block-enter relative isolate flex flex-1 flex-col items-center justify-center overflow-hidden px-6 py-12 text-center"
+            >
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -right-28 -top-28 h-80 w-80 rounded-full bg-[#7C5CBF] opacity-30 blur-3xl sm:h-96 sm:w-96"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute -bottom-32 -left-24 h-72 w-72 rounded-full bg-[#FFD23F] opacity-10 blur-3xl sm:h-80 sm:w-80"
+              />
+              <div className="relative z-10 flex flex-col items-center">
+                <p className="font-display text-3xl font-extrabold text-white sm:text-5xl">
+                  Nothing on screen yet
+                </p>
+                <p className="mt-3 max-w-xl text-lg text-white/75 sm:text-xl">
+                  The host will show the next block shortly.
+                </p>
+              </div>
             </section>
           ) : null}
         </main>
