@@ -73,6 +73,7 @@ def test_public_lobby_has_no_current_block() -> None:
     )
     assert state["join_code"] == "K7M2QX"
     assert state["join_url"] == "http://localhost:5173/s/K7M2QX"
+    assert state["participant_count"] == 0
     assert state["status"] == "lobby"
     assert state["revision"] == 5
     assert state["current_block"] is None
@@ -82,6 +83,20 @@ def test_public_lobby_has_no_current_block() -> None:
     assert "blocks" not in state
     assert "participants" not in state
     assert "poll_stats" not in state
+
+
+def test_public_projection_includes_only_aggregate_participant_count() -> None:
+    state = build_public_state(
+        session_row(status="lobby", current_block_id=None),
+        [WELCOME, POLL],
+        public_app_url=PUBLIC_URL,
+        participant_count=3,
+    )
+    assert state["participant_count"] == 3
+    assert isinstance(state["participant_count"], int)
+    assert "participants" not in state
+    assert "roster" not in state
+    assert "Ada" not in str(state)
 
 
 def test_public_display_block_includes_type_title_body_image_url_state() -> None:

@@ -141,6 +141,7 @@ async def test_launch_twice_list_filter_present_and_ownership(
         "session_id": first["session_id"],
         "join_code": first["join_code"],
         "join_url": first["join_url"],
+        "participant_count": 0,
     }
 
     other = await client_factory()

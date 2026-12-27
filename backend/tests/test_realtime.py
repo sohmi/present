@@ -160,6 +160,7 @@ async def test_host_present_and_participant_snapshots_follow_control_actions(
     present_initial = await recv_json(present_ws)
     assert present_initial["status"] == "lobby"
     assert present_initial["revision"] == 0
+    assert present_initial["participant_count"] == 0
     assert present_initial["current_block"] is None
     assert present_initial["submission_count"] is None
     assert present_initial["distribution"] is None
@@ -176,6 +177,9 @@ async def test_host_present_and_participant_snapshots_follow_control_actions(
     assert joined[0]["participants"][0]["connected"] is False
     present_joined = await recv_until(present_ws, lambda s: s["revision"] == 1)
     assert present_joined[0]["session_id"] == session_id
+    assert present_joined[0]["participant_count"] == 1
+    assert "participants" not in present_joined[0]
+    assert "Ada" not in str(present_joined[0])
     assert "Which colour" not in str(present_joined[0])
 
     participant_ws = await open_ws(
@@ -184,8 +188,11 @@ async def test_host_present_and_participant_snapshots_follow_control_actions(
     participant_initial = await recv_json(participant_ws)
     assert participant_initial["revision"] == 1
     assert participant_initial["status"] == "lobby"
+    assert participant_initial["participant_count"] == 1
     assert participant_initial["own_submission"] is None
     assert participant_initial["current_block"] is None
+    assert "participants" not in participant_initial
+    assert "Ada" not in str(participant_initial)
     assert "Which colour" not in str(participant_initial)
 
     # Connecting the participant triggers a fresh host snapshot with presence.
@@ -295,6 +302,49 @@ async def test_host_present_and_participant_snapshots_follow_control_actions(
 
     for ws in (host_ws, present_ws, participant_ws):
         await ws.close()
+
+
+async def test_public_participant_count_updates_live_and_present_without_names(
+    live_server: LiveServer, client: AsyncClient, client_factory: Any
+) -> None:
+    await signup(client)
+    published = await create_published_experience(client, blocks=WS_BLOCKS)
+    session = await launch_session(client, published["id"])
+    session_id = session["session_id"]
+    code = session["join_code"]
+    host_cookies = client_cookies(client, "iep_session")
+
+    present_ws = await open_ws(live_server, f"/ws/v1/public/{session_id}", cookies=host_cookies)
+    initial = await recv_json(present_ws)
+    assert initial["participant_count"] == 0
+
+    present_response = await client.get(f"/api/v1/sessions/{session_id}/present")
+    assert present_response.status_code == 200
+    assert present_response.json()["participant_count"] == 0
+    assert "participants" not in present_response.json()
+
+    await _join_participant(client_factory, code, "Ada Lovelace")
+    joined_public = await recv_until(present_ws, lambda s: s["participant_count"] == 1)
+    assert joined_public[0]["participant_count"] == 1
+    assert "participants" not in joined_public[0]
+    assert "Ada Lovelace" not in str(joined_public[0])
+    present_after_one = await client.get(f"/api/v1/sessions/{session_id}/present")
+    assert present_after_one.status_code == 200
+    assert present_after_one.json()["participant_count"] == 1
+    assert "Ada Lovelace" not in str(present_after_one.json())
+
+    await _join_participant(client_factory, code, "Bo Chen")
+    joined_second = await recv_until(present_ws, lambda s: s["participant_count"] == 2)
+    assert joined_second[0]["participant_count"] == 2
+    assert "Bo Chen" not in str(joined_second[0])
+    present_after_two = await client.get(f"/api/v1/sessions/{session_id}/present")
+    assert present_after_two.status_code == 200
+    assert present_after_two.json()["participant_count"] == 2
+    assert "participants" not in present_after_two.json()
+    assert "Ada Lovelace" not in str(present_after_two.json())
+    assert "Bo Chen" not in str(present_after_two.json())
+
+    await present_ws.close()
 
 
 async def test_connected_count_unique_participants_multiple_tabs_excludes_host_and_present(

@@ -83,6 +83,9 @@ async def test_join_new_identity_cookie_state_and_name_sanitization(
     assert state["experience_title"] == "Team Warmup"
     assert state["join_code"] == session["join_code"]
     assert state["join_url"] == session["join_url"]
+    assert state["participant_count"] == 1
+    assert "participants" not in state
+    assert "Ada Lovelace" not in str(state)
     assert state["status"] == "lobby"
     assert state["revision"] == 1
     assert state["current_block_id"] is None

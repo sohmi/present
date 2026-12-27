@@ -42,6 +42,15 @@ async def load_participants(conn: AsyncConnection, session_id: str) -> list[Any]
     return list(result.mappings().all())
 
 
+async def load_participant_count(conn: AsyncConnection, session_id: str) -> int:
+    result = await conn.execute(
+        select(func.count())
+        .select_from(participants)
+        .where(participants.c.session_id == session_id)
+    )
+    return int(result.scalar_one())
+
+
 async def load_tallies(conn: AsyncConnection, session_id: str) -> dict[str, dict[str, Any]]:
     """Per-block submission counts and option counts from stored responses."""
     result = await conn.execute(
@@ -221,6 +230,7 @@ async def build_payloads(
         block_rows,
         public_app_url=public_app_url,
         tallies=tallies,
+        participant_count=len(participant_rows),
         battle_round=battle_round,
         battle_participants=battle_participants,
         battle_overlay=current_overlay,
@@ -242,6 +252,7 @@ async def build_public_for_participant(
     session_id = str(session_row["id"])
     moment = now or utc_now()
     block_rows = await load_blocks(conn, session_id)
+    participant_count = await load_participant_count(conn, session_id)
     tallies = await load_tallies(conn, session_id)
     own_submission = await load_own_submission(conn, session_row, participant_id)
     current_block_id, battle_round, battle_participants = await load_current_battle(
@@ -254,6 +265,7 @@ async def build_public_for_participant(
         public_app_url=public_app_url,
         tallies=tallies,
         own_submission=own_submission,
+        participant_count=participant_count,
         battle_round=battle_round,
         battle_participants=battle_participants,
         battle_overlay=current_overlay,

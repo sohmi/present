@@ -31,6 +31,7 @@ from app.modules.sessions.snapshots import (
     build_payloads,
     build_public_for_participant,
     load_blocks,
+    load_participant_count,
 )
 from app.modules.sessions.state_machine import ActionError, apply_action, state_from_rows
 from app.schema import experiences, session_blocks, sessions
@@ -252,6 +253,7 @@ async def get_present(
             "session_id": str(row["id"]),
             "join_code": join_code,
             "join_url": join_url(public_app_url, join_code),
+            "participant_count": await load_participant_count(conn, str(row["id"])),
         }
 
     return await read_tx(engine, work)

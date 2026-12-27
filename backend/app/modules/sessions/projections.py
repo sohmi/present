@@ -333,16 +333,19 @@ def build_public_state(
     battle_participants: Sequence[Any] | None = None,
     battle_overlay: Mapping[str, int] | None = None,
     viewer_participant_id: str | None = None,
+    participant_count: int = 0,
     now: datetime | None = None,
 ) -> dict[str, Any]:
     """Build the public projection.
 
     Only the current block's public fields are included. Non-current pending
     blocks are absent; unrevealed tallies (and any roster/other participants)
-    never appear in the shared snapshot (``own_submission=None``). A
-    participant-specific caller passes that viewer's ``own_submission`` (and
-    ``viewer_participant_id`` for a battle), which enables live distribution
-    for a voter and the viewer's own battle side/total.
+    never appear in the shared snapshot (``own_submission=None``). The public
+    payload carries only the aggregate ``participant_count`` (never names or a
+    roster). A participant-specific caller passes that viewer's
+    ``own_submission`` (and ``viewer_participant_id`` for a battle), which
+    enables live distribution for a voter and the viewer's own battle
+    side/total.
     """
     current_block_id = (
         None if session_row["current_block_id"] is None else str(session_row["current_block_id"])
@@ -377,6 +380,7 @@ def build_public_state(
         "experience_title": str(session_row["experience_title"]),
         "join_code": join_code,
         "join_url": join_url(public_app_url, join_code),
+        "participant_count": max(0, int(participant_count)),
         "status": str(session_row["status"]),
         "revision": int(session_row["revision"]),
         "current_block_id": current_block_id,
