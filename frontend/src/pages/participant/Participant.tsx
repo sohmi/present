@@ -1,18 +1,22 @@
 import { useCallback, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 
+import { ParticipantBattle } from '../../components/ParticipantBattle';
 import { PollVoteForm } from '../../components/PollVoteForm';
 import { PublicBlockCard } from '../../components/PublicBlockCard';
 import { SessionStatusBadge } from '../../components/SessionStatusBadge';
 import {
   ApiError,
+  type BattleSideResponse,
   type OwnSubmission,
+  type ParticipantSessionResponse,
   type PublicSessionState,
   type SubmitResponseInput,
   type SubmitResponseResult,
 } from '../../lib/api';
 import { blockStageClass } from '../../lib/blockUi';
-import { useParticipantMe, useSubmitResponse } from '../../lib/sessions';
+import { participantMeKey, useParticipantMe, useSubmitResponse } from '../../lib/sessions';
 import { usePollRevealSignal } from '../../lib/usePollRevealSignal';
 import { useRevisionedSocket, type SnapshotDelivery } from '../../lib/ws';
 
@@ -58,6 +62,7 @@ function VoteCounted({ answer }: { answer: string | null }) {
 }
 
 export function Participant() {
+  const queryClient = useQueryClient();
   const participantQuery = useParticipantMe();
   const submitResponse = useSubmitResponse();
   const sessionId = participantQuery.data?.state.session_id ?? '';
@@ -93,6 +98,31 @@ export function Participant() {
     onSnapshot: handleSnapshot,
     enabled: Boolean(sessionId),
   });
+
+  const handleBattleSideChosen = useCallback(
+    (result: BattleSideResponse) => {
+      queryClient.setQueryData<ParticipantSessionResponse>(participantMeKey, (previous) => {
+        if (!previous) {
+          return result;
+        }
+        if (result.state.revision < previous.state.revision) {
+          return previous;
+        }
+        return result;
+      });
+      setLive((previous) => {
+        if (
+          previous &&
+          previous.sessionId === sessionId &&
+          previous.snapshot.revision > result.state.revision
+        ) {
+          return previous;
+        }
+        return { sessionId, snapshot: result.state };
+      });
+    },
+    [queryClient, sessionId],
+  );
 
   if (participantQuery.isPending) {
     return (
@@ -208,8 +238,7 @@ export function Participant() {
     void participantQuery.refetch();
   };
 
-  const onDarkStage =
-    state.status !== 'ended' && state.status !== 'lobby' && currentBlock !== null;
+  const onDarkStage = state.status !== 'ended' && state.status !== 'lobby' && currentBlock !== null;
   const backgroundClass =
     state.status === 'ended'
       ? 'bg-neutral-soft text-ink'
@@ -301,27 +330,37 @@ export function Participant() {
             ) : null}
 
             {currentBlock ? (
-              <PublicBlockCard
-                key={currentBlock.id}
-                block={currentBlock}
-                state={state}
-                variant="phone"
-                revealSignal={blockRevealSignal}
-                voteStatus={voteStatus}
-                voteForm={
-                  canVote ? (
-                    <PollVoteForm
-                      key={currentBlock.id}
-                      blockId={currentBlock.id}
-                      options={pollOptions}
-                      submit={submitVote}
-                      onAccepted={handleVoteAccepted}
-                      onAlreadySubmitted={handleAlreadySubmitted}
-                      onStateError={() => void participantQuery.refetch()}
-                    />
-                  ) : undefined
-                }
-              />
+              currentBlock.type === 'emoji_battle' ? (
+                <ParticipantBattle
+                  key={currentBlock.id}
+                  block={currentBlock}
+                  sessionStatus={state.status}
+                  onSideChosen={handleBattleSideChosen}
+                  onStateError={() => void participantQuery.refetch()}
+                />
+              ) : (
+                <PublicBlockCard
+                  key={currentBlock.id}
+                  block={currentBlock}
+                  state={state}
+                  variant="phone"
+                  revealSignal={blockRevealSignal}
+                  voteStatus={voteStatus}
+                  voteForm={
+                    canVote ? (
+                      <PollVoteForm
+                        key={currentBlock.id}
+                        blockId={currentBlock.id}
+                        options={pollOptions}
+                        submit={submitVote}
+                        onAccepted={handleVoteAccepted}
+                        onAlreadySubmitted={handleAlreadySubmitted}
+                        onStateError={() => void participantQuery.refetch()}
+                      />
+                    ) : undefined
+                  }
+                />
+              )
             ) : state.status === 'live' ? (
               <section className="block-enter flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
                 <p className="font-display text-3xl font-extrabold sm:text-4xl">
