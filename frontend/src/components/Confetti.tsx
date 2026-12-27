@@ -33,15 +33,16 @@ const PHONE_PIECES = makePieces(32);
 
 interface ConfettiProps {
   variant?: 'phone' | 'present';
+  testId?: string;
 }
 
-/** Decorative falling confetti for a newly revealed poll. */
-export function Confetti({ variant = 'phone' }: ConfettiProps) {
+/** Decorative falling confetti for a newly revealed poll or battle winner. */
+export function Confetti({ variant = 'phone', testId = 'reveal-confetti' }: ConfettiProps) {
   const pieces = variant === 'present' ? PRESENT_PIECES : PHONE_PIECES;
   return (
     <div
       aria-hidden="true"
-      data-testid="reveal-confetti"
+      data-testid={testId}
       className="pointer-events-none absolute inset-0 z-20 overflow-hidden"
     >
       {pieces.map((piece, index) => {

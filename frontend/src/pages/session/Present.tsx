@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { QRCodeSVG } from 'qrcode.react';
 import { Link, useParams } from 'react-router-dom';
 
+import { PresentBattle } from '../../components/PresentBattle';
 import { PublicBlockCard } from '../../components/PublicBlockCard';
 import { SessionStatusBadge } from '../../components/SessionStatusBadge';
 import { ApiError, type PublicSessionState } from '../../lib/api';
@@ -266,13 +267,21 @@ export function Present() {
           ) : null}
 
           {state && status !== 'ended' && currentBlock ? (
-            <PublicBlockCard
-              key={currentBlock.id}
-              block={currentBlock}
-              state={state}
-              variant="present"
-              revealSignal={blockRevealSignal}
-            />
+            currentBlock.type === 'emoji_battle' ? (
+              <PresentBattle
+                key={currentBlock.id}
+                block={currentBlock}
+                paused={status === 'paused'}
+              />
+            ) : (
+              <PublicBlockCard
+                key={currentBlock.id}
+                block={currentBlock}
+                state={state}
+                variant="present"
+                revealSignal={blockRevealSignal}
+              />
+            )
           ) : null}
 
           {state && status === 'live' && !currentBlock ? (
