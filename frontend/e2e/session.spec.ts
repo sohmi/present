@@ -126,6 +126,20 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   await expect(presentPage.getByRole('heading', { level: 1, name: experienceTitle })).toBeVisible();
   await expect(presentPage.getByText(/Waiting for the host to begin/)).toBeVisible();
   await expect(presentPage.getByTestId('session-status')).toHaveText('Lobby');
+  await expect(presentPage.getByTestId('present-screen')).toHaveClass(/bg-\[#15102B\]/);
+  await expect(presentPage.getByTestId('present-lobby')).toHaveClass(/block-enter/);
+  await expect(presentPage.getByTestId('present-join-card')).toHaveClass(/bg-white\/\[0\.06\]/);
+  await expect(presentPage.getByTestId('present-join-code')).toHaveClass(/text-\[#FFD23F\]/);
+  // Reduced motion disables the lobby entrance animation.
+  await presentPage.emulateMedia({ reducedMotion: 'reduce' });
+  await expect
+    .poll(() =>
+      presentPage
+        .getByTestId('present-lobby')
+        .evaluate((element) => getComputedStyle(element).animationName),
+    )
+    .toBe('none');
+  await presentPage.emulateMedia({ reducedMotion: 'no-preference' });
 
   // Two independent phone browser contexts join: one via the link, one via /join.
   const phoneAContext = await browser.newContext({
@@ -143,11 +157,25 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
 
   await phoneA.goto(`/s/${joinCode}`);
   await expect(phoneA.getByRole('heading', { level: 1, name: 'Join a session' })).toBeVisible();
+  await expect(phoneA.getByTestId('join-screen')).toHaveClass(/bg-\[#15102B\]/);
+  await expect(phoneA.getByTestId('join-card')).toHaveClass(/block-enter/);
+  await expect(phoneA.getByRole('button', { name: 'Join session' })).toHaveClass(/bg-\[#FFD23F\]/);
+  await phoneA.emulateMedia({ reducedMotion: 'reduce' });
+  await expect
+    .poll(() =>
+      phoneA
+        .getByTestId('join-card')
+        .evaluate((element) => getComputedStyle(element).animationName),
+    )
+    .toBe('none');
+  await phoneA.emulateMedia({ reducedMotion: 'no-preference' });
   await expect(phoneA.getByLabel('Join code', { exact: true })).toHaveValue(joinCode);
   await phoneA.getByLabel('Display name', { exact: true }).fill('Asha');
   await phoneA.getByRole('button', { name: 'Join session' }).click();
   await expect(phoneA).toHaveURL(/\/participant$/);
   await expect(phoneA.getByTestId('participant-lobby')).toBeVisible();
+  await expect(phoneA.getByTestId('participant-screen')).toHaveClass(/bg-\[#15102B\]/);
+  await expect(phoneA.getByTestId('participant-lobby')).toHaveClass(/block-enter/);
   await expect(phoneA.getByText('Waiting for the host to start')).toBeVisible();
 
   await phoneB.goto('/join');
@@ -571,6 +599,13 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
     await expect(view.getByTestId('session-status')).toHaveText('Ended');
     await expect(view.getByText('This session has ended.')).toBeVisible();
     await expect(view.getByText('Session paused')).toHaveCount(0);
+  }
+  await expect(presentPage.getByTestId('present-screen')).toHaveClass(/bg-\[#15102B\]/);
+  await expect(presentPage.getByTestId('present-ended')).toHaveClass(/block-enter/);
+  await expect(presentPage.getByTestId('present-header-join')).toHaveClass(/bg-white\/\[0\.06\]/);
+  for (const phone of [phoneA, phoneB]) {
+    await expect(phone.getByTestId('participant-screen')).toHaveClass(/bg-\[#15102B\]/);
+    await expect(phone.getByTestId('participant-ended')).toHaveClass(/block-enter/);
   }
   await expect(phoneA.getByText('Thanks for taking part, Asha.')).toBeVisible();
   await expect(phoneB.getByText('Thanks for taking part, Ben.')).toBeVisible();

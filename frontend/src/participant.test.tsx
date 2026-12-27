@@ -140,14 +140,33 @@ describe('participant join flow', () => {
     const view = renderApp(['/join']);
 
     await screen.findByRole('heading', { level: 1, name: 'Join a session' });
+    expect(screen.getByTestId('join-screen')).toHaveClass('bg-[#15102B]', 'text-white');
+    expect(screen.getByRole('link', { name: 'Experience Platform' })).toHaveClass('text-white');
+    expect(screen.getByTestId('join-card')).toHaveClass(
+      'block-enter',
+      'border-[#D7A8FF]/50',
+      'bg-white/[0.06]',
+    );
     const codeInput = screen.getByLabelText('Join code');
     const nameInput = screen.getByLabelText('Display name');
     expect(codeInput).toHaveValue('');
+    expect(codeInput).toHaveClass('bg-[#0F0B22]', 'text-white');
+    const joinButton = screen.getByRole('button', { name: 'Join session' });
+    expect(joinButton).toHaveClass(
+      'bg-[#FFD23F]',
+      'text-[#15102B]',
+      'motion-reduce:transition-none',
+    );
 
     // Empty code (client-side validation; no request is sent).
-    await user.click(screen.getByRole('button', { name: 'Join session' }));
+    await user.click(joinButton);
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Enter the join code shown on the Present screen.',
+    );
+    expect(screen.getByRole('alert')).toHaveClass(
+      'border-[#FF5C8A]',
+      'bg-[#FF5C8A]/15',
+      'text-white',
     );
     expect(joinPosts(mockApi)).toHaveLength(0);
 
@@ -178,8 +197,10 @@ describe('participant join flow', () => {
     // Name appears in the header and in the lobby greeting.
     expect(screen.getAllByText('Asha').length).toBeGreaterThanOrEqual(2);
     expect(screen.getByText('Morning Warmup')).toBeInTheDocument();
+    expect(screen.getByTestId('participant-screen')).toHaveClass('bg-[#15102B]', 'text-white');
     expect(screen.getByTestId('participant-lobby')).toHaveTextContent("You're in!");
     expect(screen.getByTestId('participant-lobby')).toHaveClass('block-enter');
+    expect(screen.getByText("You're in!")).toHaveClass('text-[#FFD23F]');
     expect(screen.getByTestId('session-status')).toHaveTextContent('Lobby');
 
     // Mobile participant screen has no navigation or form controls.
@@ -321,7 +342,9 @@ describe('participant join flow', () => {
 
     await user.type(screen.getByLabelText('Display name'), 'Asha');
     await user.click(screen.getByRole('button', { name: 'Join session' }));
-    expect(await screen.findByRole('alert')).toHaveTextContent('This session has ended.');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('This session has ended.');
+    expect(alert).toHaveClass('border-[#FF5C8A]', 'bg-[#FF5C8A]/15', 'text-white');
     expect(view.router.state.location.pathname).toBe('/s/END234');
   });
 });
@@ -605,7 +628,10 @@ describe('participant session screen', () => {
     renderApp(['/participant']);
 
     await screen.findByText('This session has ended.');
-    expect(screen.getByText('Thanks for taking part, Asha.')).toBeInTheDocument();
+    expect(screen.getByTestId('participant-screen')).toHaveClass('bg-[#15102B]', 'text-white');
+    expect(screen.getByTestId('participant-ended')).toHaveClass('block-enter');
+    expect(screen.getByText('This session has ended.')).toHaveClass('text-white');
+    expect(screen.getByText('Thanks for taking part, Asha.')).toHaveClass('text-white/75');
     expect(screen.getByTestId('session-status')).toHaveTextContent('Ended');
     expect(screen.getByText('Asha')).toBeInTheDocument();
     expect(
@@ -613,6 +639,33 @@ describe('participant session screen', () => {
     ).not.toBeInTheDocument();
     expect(screen.queryAllByRole('button')).toHaveLength(0);
     expect(screen.queryAllByRole('link')).toHaveLength(0);
+  });
+
+  it('shows the live waiting screen in the dark stage style', async () => {
+    const mockApi = new MockApi({
+      sessions: [
+        {
+          id: 's-wait',
+          experience_title: 'Waiting Room',
+          status: 'live',
+          join_code: 'WAIT23',
+          revision: 1,
+          current_block_id: null,
+          participants: [{ id: 'par-1', display_name: 'Asha' }],
+        },
+      ],
+    });
+    seedParticipantCookie(mockApi, 's-wait', { id: 'par-1', display_name: 'Asha' });
+    installGlobals(mockApi);
+    renderApp(['/participant']);
+
+    await screen.findByText('Nothing to show yet');
+    expect(screen.getByTestId('participant-screen')).toHaveClass('bg-[#15102B]', 'text-white');
+    expect(screen.getByTestId('participant-waiting')).toHaveClass('block-enter');
+    expect(screen.getByText('Nothing to show yet')).toHaveClass('text-white');
+    expect(
+      screen.getByText('This screen will follow along when the host shares the next block.'),
+    ).toHaveClass('text-white/75');
   });
 
   it('prompts to join when there is no participant cookie', async () => {
@@ -623,6 +676,7 @@ describe('participant session screen', () => {
     await screen.findByRole('heading', { name: "You haven't joined a session yet" });
     const link = screen.getByRole('link', { name: 'Join a session' });
     expect(link.getAttribute('href')).toBe('/join');
+    expect(link).toHaveClass('bg-[#FFD23F]', 'text-[#15102B]', 'motion-reduce:transition-none');
     expect(
       mockApi.requests.some(
         (request) => request.method === 'GET' && request.path === '/api/v1/participant/me',

@@ -82,6 +82,9 @@ describe('Present screen', () => {
     const qr = screen.getByRole('img', { name: 'QR code for http://localhost:3000/s/K7M2QX' });
     expect(qr.querySelector('svg')).not.toBeNull();
     expect(screen.getByText('Connecting to the live session…')).toBeInTheDocument();
+    expect(screen.getByTestId('present-screen')).toHaveClass('bg-[#15102B]', 'text-white');
+    expect(screen.getByTestId('present-connecting')).toHaveClass('block-enter');
+    expect(screen.getByText('Connecting to the live session…')).toHaveClass('text-white');
     expect(
       mockApi.requests.some(
         (request) => request.method === 'GET' && request.path === '/api/v1/sessions/s1/present',
@@ -101,14 +104,30 @@ describe('Present screen', () => {
     expect(screen.getByRole('heading', { level: 1, name: 'Morning Warmup' })).toBeInTheDocument();
     expect(screen.getByText(/Waiting for the host to begin/)).toBeInTheDocument();
     expect(screen.getByTestId('session-status')).toHaveTextContent('Lobby');
+    expect(screen.getByTestId('present-lobby')).toHaveClass('block-enter');
+    expect(screen.getByTestId('present-join-card')).toHaveClass(
+      'border-[#D7A8FF]/60',
+      'bg-white/[0.06]',
+    );
     expect(screen.getByTestId('present-join-code')).toHaveTextContent('K7M2QX');
+    expect(screen.getByTestId('present-join-code')).toHaveClass('text-[#FFD23F]');
+    expect(screen.queryByTestId('present-header-join')).not.toBeInTheDocument();
 
-    // Host starts the session: welcome block becomes current and opens.
+    // Host starts the session without a current block yet: the waiting screen is dark too.
     const session = mockApi.sessions[0];
     session.status = 'live';
+    session.revision = 1;
+    act(() => socket.emit(mockApi.publicState('s1')));
+    expect(screen.getByText('Nothing on screen yet')).toBeInTheDocument();
+    expect(screen.getByTestId('present-nothing-yet')).toHaveClass('block-enter');
+    expect(screen.getByText('Nothing on screen yet')).toHaveClass('text-white');
+    expect(screen.getByTestId('present-header-join')).toHaveClass('bg-white/[0.06]', 'text-white');
+    expect(screen.getByTestId('present-join-code')).toHaveClass('text-[#FFD23F]');
+
+    // Welcome block becomes current and opens.
     session.current_block_id = 'b1';
     session.blocks[0].state = 'open';
-    session.revision = 1;
+    session.revision = 2;
     const live = mockApi.publicState('s1');
     act(() => socket.emit(live));
 
@@ -130,20 +149,24 @@ describe('Present screen', () => {
     // Equal revision is accepted (presence/an updates at the same revision).
     session.status = 'paused';
     const paused = mockApi.publicState('s1');
-    expect(paused.revision).toBe(1);
+    expect(paused.revision).toBe(2);
     act(() => socket.emit(paused));
     expect(screen.getByText('Session paused')).toBeInTheDocument();
     expect(screen.getByTestId('session-status')).toHaveTextContent('Paused');
     expect(screen.getByRole('heading', { level: 2, name: 'Welcome aboard' })).toBeInTheDocument();
 
     session.status = 'ended';
-    session.revision = 2;
+    session.revision = 3;
     const ended = mockApi.publicState('s1');
     act(() => socket.emit(ended));
-    expect(screen.getByText('This session has ended.')).toBeInTheDocument();
+    expect(screen.getByTestId('present-ended')).toHaveClass('block-enter');
+    expect(screen.getByText('This session has ended.')).toHaveClass('text-white');
     expect(screen.getByTestId('session-status')).toHaveTextContent('Ended');
     expect(screen.queryByText('Session paused')).not.toBeInTheDocument();
+    expect(screen.getByTestId('present-screen')).toHaveClass('bg-[#15102B]', 'text-white');
     expect(screen.getByTestId('present-join-code')).toHaveTextContent('K7M2QX');
+    expect(screen.getByTestId('present-join-code')).toHaveClass('text-[#FFD23F]');
+    expect(screen.getByTestId('present-header-join')).toHaveClass('bg-white/[0.06]', 'text-white');
     expect(screen.getByRole('img', { name: /QR code for/ })).toBeInTheDocument();
 
     // The public projection never leaks other blocks or tallies.
@@ -749,6 +772,7 @@ describe('Present screen', () => {
 
     const alert = await screen.findByRole('alert');
     expect(alert).toHaveTextContent('Session not found.');
+    expect(alert).toHaveClass('border-[#FF5C8A]', 'bg-[#FF5C8A]/15', 'text-white');
     expect(
       within(alert).getByRole('link', { name: 'Back to dashboard' }).getAttribute('href'),
     ).toBe('/dashboard');
