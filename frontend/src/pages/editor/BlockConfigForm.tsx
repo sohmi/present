@@ -55,6 +55,12 @@ export function BlockConfigForm({ block, disabled, saving, onSave }: BlockConfig
     setOptions(options.filter((_option, optionIndex) => optionIndex !== index));
   };
 
+  const setEmoji = (index: number, value: string) => {
+    const emojis = [...(draft.emojis ?? [])];
+    emojis[index] = value;
+    update({ emojis });
+  };
+
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (disabled) {
@@ -260,6 +266,58 @@ export function BlockConfigForm({ block, disabled, saving, onSave }: BlockConfig
             >
               Add option
             </button>
+          </fieldset>
+        </div>
+      ) : null}
+
+      {block.type === 'emoji_battle' ? (
+        <div className="mt-3 space-y-4">
+          <div>
+            <label htmlFor="block-title" className="block text-sm font-bold">
+              Title <span className="font-normal text-ink-muted">(optional)</span>
+            </label>
+            <input
+              id="block-title"
+              name="title"
+              type="text"
+              maxLength={BLOCK_LIMITS.emojiBattleTitle}
+              value={draft.title ?? ''}
+              disabled={disabled}
+              onChange={(event) => update({ title: event.target.value })}
+              className={inputClass}
+            />
+            <p className="mt-1 text-right text-xs text-ink-muted">
+              {(draft.title ?? '').length}/{BLOCK_LIMITS.emojiBattleTitle}
+            </p>
+          </div>
+          <fieldset>
+            <legend className="text-sm font-bold">Emojis</legend>
+            <p className="mt-1 text-xs text-ink-muted">
+              Two distinct emojis, up to {BLOCK_LIMITS.emojiBattleEmoji} characters each. Emoji 1 is
+              Side A and Emoji 2 is Side B.
+            </p>
+            <div className="mt-3 grid gap-3 sm:grid-cols-2">
+              {[0, 1].map((index) => (
+                <div key={index}>
+                  <label htmlFor={`block-emoji-${index}`} className="block text-sm font-bold">
+                    Emoji {index + 1}
+                  </label>
+                  <input
+                    id={`block-emoji-${index}`}
+                    name={`emoji-${index + 1}`}
+                    type="text"
+                    value={(draft.emojis ?? [])[index] ?? ''}
+                    disabled={disabled}
+                    onChange={(event) => setEmoji(index, event.target.value)}
+                    className={inputClass}
+                  />
+                  <p className="mt-1 text-xs text-ink-muted">
+                    Side {index === 0 ? 'A' : 'B'} · at most {BLOCK_LIMITS.emojiBattleEmoji}{' '}
+                    characters
+                  </p>
+                </div>
+              ))}
+            </div>
           </fieldset>
         </div>
       ) : null}

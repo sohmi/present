@@ -4,12 +4,14 @@ const blockSurface: Record<Block['type'], string> = {
   welcome: 'border-t-primary',
   content: 'border-t-sky',
   poll: 'border-t-green',
+  emoji_battle: 'border-t-purple',
 };
 
 const blockTint: Record<Block['type'], string> = {
   welcome: 'text-primary-strong',
   content: 'text-sky-ink',
   poll: 'text-green-ink',
+  emoji_battle: 'text-purple-ink',
 };
 
 interface BlockRendererProps {
@@ -86,6 +88,57 @@ export function BlockRenderer({ block, compact = false }: BlockRendererProps) {
             This content block is empty. Add a title, body, or image URL in the editor.
           </p>
         ) : null}
+      </article>
+    );
+  }
+
+  if (block.type === 'emoji_battle') {
+    const title = block.config.title.trim() || 'Emoji battle';
+    const leftEmoji = block.config.emojis[0] ?? '';
+    const rightEmoji = block.config.emojis[1] ?? '';
+    const tileClass = compact
+      ? 'flex min-h-20 flex-col items-center justify-center gap-1 rounded-card border border-line bg-surface px-3 py-3'
+      : 'flex min-h-32 flex-col items-center justify-center gap-2 rounded-card border border-line bg-cream px-4 py-5';
+    const emojiClass = compact ? 'text-3xl leading-none' : 'text-5xl leading-none';
+    return (
+      <article
+        data-block-type="emoji_battle"
+        className={`${cardClass} ${compact ? 'border-t-purple' : blockSurface.emoji_battle}`}
+      >
+        {compact ? null : (
+          <p className={`${eyebrowClass} ${blockTint.emoji_battle}`}>Emoji battle</p>
+        )}
+        <h2 className={headingClass}>{title}</h2>
+        <div
+          className={
+            compact
+              ? 'mt-3 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2'
+              : 'mt-5 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3'
+          }
+        >
+          <div className={tileClass}>
+            <span aria-hidden="true" className={emojiClass}>
+              {leftEmoji}
+            </span>
+            <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-purple-ink">
+              Side A
+            </span>
+          </div>
+          <span className="text-xs font-bold uppercase tracking-[0.14em] text-ink-muted">vs</span>
+          <div className={tileClass}>
+            <span aria-hidden="true" className={emojiClass}>
+              {rightEmoji}
+            </span>
+            <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-purple-ink">
+              Side B
+            </span>
+          </div>
+        </div>
+        {compact ? null : (
+          <p className="mt-4 text-xs font-semibold text-ink-muted">
+            Tap battle · 3 s get ready · 20 s round · 1 s grace
+          </p>
+        )}
       </article>
     );
   }

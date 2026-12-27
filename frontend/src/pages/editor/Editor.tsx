@@ -519,7 +519,8 @@ export function Editor() {
               <div className="mt-3 rounded-card border border-dashed border-line bg-surface p-8 text-center">
                 <p className="font-display text-lg font-bold">Your canvas is empty</p>
                 <p className="mt-1 text-sm text-ink-muted">
-                  Add a Welcome, Content, or Poll block from the library to get started.
+                  Add a Welcome, Content, Poll, or Emoji battle block from the library to get
+                  started.
                 </p>
               </div>
             ) : (

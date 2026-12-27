@@ -1,7 +1,9 @@
 import type {
+  BattlePhase,
   BlockState,
   ExperienceDraft,
   ExperienceSummary,
+  HostBattleParticipant,
   HostBlock,
   HostParticipant,
   HostSessionState,
@@ -34,7 +36,23 @@ export interface SeedAccount {
   display_name?: string;
 }
 
-export type SeedBlock = Block & { state?: BlockState };
+export interface SeedBattleParticipant {
+  participant_id: string;
+  display_name?: string;
+  side: 0 | 1;
+  total?: number;
+}
+
+export interface SeedBattle {
+  phase?: BattlePhase;
+  remaining_ms?: number | null;
+  totals?: number[];
+  participant_counts?: number[];
+  winner_side?: number | null;
+  participants?: SeedBattleParticipant[];
+}
+
+export type SeedBlock = Block & { state?: BlockState; battle?: SeedBattle };
 
 export interface SeedParticipant {
   id?: string;
@@ -86,6 +104,30 @@ export interface MockResponse {
   created_at: string;
 }
 
+export interface MockBattle {
+  phase: BattlePhase;
+  remaining_ms: number | null;
+  deadline: number | null;
+  totals: [number, number];
+  participant_counts: [number, number];
+  winner_side: number | null;
+  participants: HostBattleParticipant[];
+}
+
+interface BattleSnapshotFields {
+  title: string;
+  emojis: string[];
+  state: BlockState;
+  phase: BattlePhase;
+  remaining_ms: number | null;
+  totals: number[];
+  participant_counts: number[];
+  winner_side?: number | null;
+  own_side?: number | null;
+  own_total?: number;
+  participants?: HostBattleParticipant[];
+}
+
 export interface MockSession {
   id: string;
   experience_id: string;
@@ -102,6 +144,7 @@ export interface MockSession {
   participants: HostParticipant[];
   tallies: Record<string, Record<string, number>>;
   responses: MockResponse[];
+  battles: Record<string, MockBattle>;
 }
 
 const SESSION_ACTIONS: readonly SessionAction[] = [
@@ -236,6 +279,7 @@ function validateMockBlock(type: string, config: unknown): BlockConfig | Validat
     welcome: ['title', 'body'],
     content: ['title', 'body', 'image_url'],
     poll: ['question', 'options'],
+    emoji_battle: ['title', 'emojis'],
   };
   const issues: ValidationIssue[] = [];
   for (const key of Object.keys(record)) {
@@ -264,6 +308,17 @@ function validateMockBlock(type: string, config: unknown): BlockConfig | Validat
     issues.push({
       loc: ['body', 'config', 'options'],
       msg: 'Options must be a list of strings.',
+      type: 'list_type',
+    });
+  }
+  if (
+    record.emojis !== undefined &&
+    record.emojis !== null &&
+    (!Array.isArray(record.emojis) || record.emojis.some((emoji) => typeof emoji !== 'string'))
+  ) {
+    issues.push({
+      loc: ['body', 'config', 'emojis'],
+      msg: 'Emojis must be a list of strings.',
       type: 'list_type',
     });
   }
@@ -419,6 +474,7 @@ export class MockApi {
       participants: [],
       tallies: seed.poll_tallies ? this.clone(seed.poll_tallies) : {},
       responses: [],
+      battles: {},
     };
     this.sessions.push(session);
     for (const participant of seed.participants ?? []) {
@@ -439,7 +495,183 @@ export class MockApi {
       counts[response.answer] = (counts[response.answer] ?? 0) + 1;
       session.tallies[response.block_id] = counts;
     }
+    for (const raw of rawBlocks) {
+      if (raw.type !== 'emoji_battle') {
+        continue;
+      }
+      const stored = blocks.find((block) => block.id === raw.id);
+      if (stored) {
+        session.battles[stored.id] = this.initialBattle(stored, raw.battle, session);
+      }
+    }
     return session;
+  }
+
+  private initialBattle(
+    block: HostBlock,
+    seed: SeedBattle | undefined,
+    session: MockSession,
+  ): MockBattle {
+    const participants: HostBattleParticipant[] = (seed?.participants ?? []).map((row) => {
+      const roster = session.participants.find((item) => item.id === row.participant_id);
+      return {
+        participant_id: row.participant_id,
+        display_name: row.display_name ?? roster?.display_name ?? '',
+        side: row.side,
+        total: row.total ?? 0,
+      };
+    });
+    const derivedTotals: [number, number] = [0, 0];
+    const derivedCounts: [number, number] = [0, 0];
+    for (const row of participants) {
+      if (row.side === 0 || row.side === 1) {
+        derivedCounts[row.side] += 1;
+        derivedTotals[row.side] += row.total;
+      }
+    }
+    const totals: [number, number] =
+      participants.length > 0
+        ? derivedTotals
+        : seed?.totals
+          ? [seed.totals[0] ?? 0, seed.totals[1] ?? 0]
+          : [0, 0];
+    const participantCounts: [number, number] =
+      participants.length > 0
+        ? derivedCounts
+        : seed?.participant_counts
+          ? [seed.participant_counts[0] ?? 0, seed.participant_counts[1] ?? 0]
+          : [0, 0];
+    const derivedPhase: BattlePhase =
+      block.state === 'pending' ||
+      block.state === 'ready' ||
+      block.state === 'active' ||
+      block.state === 'finalized'
+        ? block.state
+        : 'open';
+    const phase: BattlePhase =
+      block.state === 'finalized' ? 'finalized' : (seed?.phase ?? derivedPhase);
+    const remaining =
+      seed && Object.prototype.hasOwnProperty.call(seed, 'remaining_ms')
+        ? (seed.remaining_ms ?? null)
+        : phase === 'ready'
+          ? 3000
+          : phase === 'active' || phase === 'grace'
+            ? 20000
+            : phase === 'finalized'
+              ? 0
+              : null;
+    let winnerSide: number | null = null;
+    if (phase === 'finalized') {
+      if (seed && Object.prototype.hasOwnProperty.call(seed, 'winner_side')) {
+        winnerSide = seed.winner_side ?? null;
+      } else if (totals[0] !== totals[1]) {
+        winnerSide = totals[0] > totals[1] ? 0 : 1;
+      }
+    }
+    return {
+      phase,
+      remaining_ms: remaining,
+      deadline: null,
+      totals,
+      participant_counts: participantCounts,
+      winner_side: winnerSide,
+      participants,
+    };
+  }
+
+  private ensureBattle(session: MockSession, block: HostBlock): MockBattle {
+    let battle = session.battles[block.id];
+    if (!battle) {
+      battle = this.initialBattle(block, undefined, session);
+      session.battles[block.id] = battle;
+    }
+    if (block.state === 'finalized' && battle.phase !== 'finalized') {
+      this.finalizeBattle(battle);
+    }
+    return battle;
+  }
+
+  private openBattle(session: MockSession, block: HostBlock): MockBattle {
+    const battle = this.ensureBattle(session, block);
+    battle.phase = 'open';
+    battle.remaining_ms = null;
+    battle.deadline = null;
+    return battle;
+  }
+
+  private recomputeBattleTotals(battle: MockBattle): void {
+    const totals: [number, number] = [0, 0];
+    const counts: [number, number] = [0, 0];
+    for (const row of battle.participants) {
+      if (row.side === 0 || row.side === 1) {
+        counts[row.side] += 1;
+        totals[row.side] += row.total;
+      }
+    }
+    battle.totals = totals;
+    battle.participant_counts = counts;
+  }
+
+  private finalizeBattle(battle: MockBattle): void {
+    if (battle.participants.length > 0) {
+      this.recomputeBattleTotals(battle);
+    }
+    battle.phase = 'finalized';
+    battle.remaining_ms = 0;
+    battle.deadline = null;
+    battle.winner_side =
+      battle.totals[0] === battle.totals[1] ? null : battle.totals[0] > battle.totals[1] ? 0 : 1;
+  }
+
+  private battleRemaining(battle: MockBattle): number | null {
+    if (battle.phase === 'pending' || battle.phase === 'open') {
+      return null;
+    }
+    if (battle.phase === 'finalized') {
+      return 0;
+    }
+    if (battle.deadline !== null) {
+      return Math.max(0, Math.round(battle.deadline - Date.now()));
+    }
+    return battle.remaining_ms;
+  }
+
+  private battleSnapshot(
+    session: MockSession,
+    block: HostBlock & { type: 'emoji_battle' },
+    battle: MockBattle,
+    options: { includeParticipants?: boolean; viewerParticipantId?: string } = {},
+  ): BattleSnapshotFields {
+    const participants = battle.participants.map((row) => {
+      const roster = session.participants.find((item) => item.id === row.participant_id);
+      return {
+        participant_id: row.participant_id,
+        display_name: row.display_name || roster?.display_name || '',
+        side: row.side,
+        total: row.total,
+      };
+    });
+    const snapshot: BattleSnapshotFields = {
+      title: block.config.title ?? '',
+      emojis: [...block.config.emojis],
+      state: block.state,
+      phase: battle.phase,
+      remaining_ms: this.battleRemaining(battle),
+      totals: [...battle.totals],
+      participant_counts: [...battle.participant_counts],
+    };
+    if (block.state === 'finalized' || battle.phase === 'finalized') {
+      snapshot.winner_side = battle.winner_side;
+    }
+    if (options.viewerParticipantId !== undefined) {
+      const own = participants.find((row) => row.participant_id === options.viewerParticipantId);
+      snapshot.own_side = own ? own.side : null;
+      snapshot.own_total = own ? own.total : 0;
+    }
+    if (options.includeParticipants) {
+      snapshot.participants = participants;
+    }
+    return snapshot;
   }
 
   private responseFingerprint(blockId: string, answer: unknown): string {
@@ -494,6 +726,17 @@ export class MockApi {
       const total = Object.values(counts).reduce((sum, value) => sum + value, 0);
       pollStats[block.id] = { submission_count: total, tally: { counts, total } };
     }
+    const blocks = session.blocks.map((block) => {
+      const entry = this.clone(block);
+      if (block.type === 'emoji_battle' && block.id === session.current_block_id) {
+        const battle = this.ensureBattle(session, block);
+        Object.assign(
+          entry,
+          this.battleSnapshot(session, block, battle, { includeParticipants: true }),
+        );
+      }
+      return entry;
+    });
     return {
       session_id: session.id,
       experience_id: session.experience_id,
@@ -504,7 +747,7 @@ export class MockApi {
       status: session.status,
       revision: session.revision,
       current_block_id: session.current_block_id,
-      blocks: this.clone(session.blocks),
+      blocks,
       participant_count: session.participants.length,
       connected_count: presence ? presence.connectedCount : 0,
       participants: session.participants.map((participant) => ({
@@ -550,13 +793,23 @@ export class MockApi {
     let distribution: PollDistribution | null = null;
     if (current) {
       if (current.type !== 'poll') {
-        currentBlock = {
+        const base: PublicBlock = {
           id: current.id,
           type: current.type,
           position: current.position,
           state: current.state,
           config: this.clone(current.config),
         };
+        if (current.type === 'emoji_battle') {
+          const battle = this.ensureBattle(session, current);
+          Object.assign(
+            base,
+            this.battleSnapshot(session, current, battle, {
+              viewerParticipantId: viewerId ?? undefined,
+            }),
+          );
+        }
+        currentBlock = base;
       } else if (current.state === 'pending') {
         currentBlock = {
           id: current.id,
@@ -688,6 +941,14 @@ export class MockApi {
       return failAction('session_ended', 'This session has ended.');
     }
     if (action === 'end') {
+      const current = ordered.find((block) => block.id === session.current_block_id);
+      if (
+        current?.type === 'emoji_battle' &&
+        (current.state === 'open' || current.state === 'ready' || current.state === 'active')
+      ) {
+        current.state = 'finalized';
+        this.finalizeBattle(this.ensureBattle(session, current));
+      }
       session.status = 'ended';
       session.ended_at = session.ended_at ?? this.nextTimestamp();
       session.revision += 1;
@@ -723,6 +984,9 @@ export class MockApi {
         const target = ordered[0];
         if (target.state === 'pending' && target.type !== 'poll') {
           target.state = 'open';
+          if (target.type === 'emoji_battle') {
+            this.openBattle(session, target);
+          }
         }
         session.status = 'live';
         session.current_block_id = target.id;
@@ -748,11 +1012,19 @@ export class MockApi {
         targetIndex = currentIndex - 1;
       }
       const target = ordered[targetIndex];
-      if (current.state === 'open') {
+      if (current.type === 'emoji_battle') {
+        if (current.state === 'open' || current.state === 'ready' || current.state === 'active') {
+          current.state = 'finalized';
+          this.finalizeBattle(this.ensureBattle(session, current));
+        }
+      } else if (current.state === 'open') {
         current.state = 'closed';
       }
       if (target.state === 'pending' && target.type !== 'poll') {
         target.state = 'open';
+        if (target.type === 'emoji_battle') {
+          this.openBattle(session, target);
+        }
       }
       session.current_block_id = target.id;
       session.revision += 1;
@@ -770,7 +1042,26 @@ export class MockApi {
       return invalid('This session has no current block.');
     }
     const isPoll = current.type === 'poll';
+    const isBattle = current.type === 'emoji_battle';
     if (action === 'open') {
+      if (isBattle) {
+        if (current.state === 'pending') {
+          current.state = 'open';
+          this.openBattle(session, current);
+        } else if (current.state === 'open') {
+          current.state = 'ready';
+          const battle = this.ensureBattle(session, current);
+          battle.phase = 'ready';
+          battle.remaining_ms = 3000;
+          battle.deadline = Date.now() + 3000;
+        } else if (current.state === 'ready' || current.state === 'active') {
+          return failAction('already_started', 'This battle has already started.');
+        } else {
+          return failAction('battle_finalized', 'This battle has already finished.');
+        }
+        session.revision += 1;
+        return { ok: true };
+      }
       if (!isPoll) {
         return invalid('Only a poll can be opened.');
       }
@@ -799,6 +1090,18 @@ export class MockApi {
       return { ok: true };
     }
     if (action === 'reveal') {
+      if (isBattle) {
+        if (current.state === 'pending') {
+          return failAction('block_not_active', 'This battle is not open.');
+        }
+        if (current.state === 'finalized') {
+          return failAction('already_revealed', 'This battle has already finished.');
+        }
+        current.state = 'finalized';
+        this.finalizeBattle(this.ensureBattle(session, current));
+        session.revision += 1;
+        return { ok: true };
+      }
       if (!isPoll) {
         return invalid('Only a poll can be revealed.');
       }
@@ -1221,6 +1524,192 @@ export class MockApi {
       return ok({
         participant: this.clone(this.participant.participant),
         state: this.publicState(session.id, this.participant.participant.id),
+      });
+    }
+
+    if (method === 'POST' && path === '/api/v1/participant/emoji-battle/side') {
+      if (!this.participant) {
+        return fail(401, 'unauthenticated', 'Join a session first.');
+      }
+      const session = this.findSession(this.participant.sessionId);
+      if (!session) {
+        return fail(401, 'unauthenticated', 'Join a session first.');
+      }
+      const payload = asRecord(body);
+      const issues: ValidationIssue[] = [];
+      for (const key of Object.keys(payload)) {
+        if (!['block_id', 'side'].includes(key)) {
+          issues.push({
+            loc: ['body', key],
+            msg: 'Extra inputs are not permitted',
+            type: 'extra_forbidden',
+          });
+        }
+      }
+      if (typeof payload.block_id !== 'string') {
+        issues.push({
+          loc: ['body', 'block_id'],
+          msg: 'Input should be a valid string',
+          type: 'string_type',
+        });
+      } else if (payload.block_id.length < 1 || payload.block_id.length > 36) {
+        issues.push({
+          loc: ['body', 'block_id'],
+          msg: 'String should have between 1 and 36 characters',
+          type: 'string_too_long',
+        });
+      }
+      if (typeof payload.side !== 'number' || !Number.isInteger(payload.side)) {
+        issues.push({
+          loc: ['body', 'side'],
+          msg: 'Input should be a valid integer',
+          type: 'int_type',
+        });
+      } else if (payload.side < 0 || payload.side > 1) {
+        issues.push({
+          loc: ['body', 'side'],
+          msg: 'Input should be greater than or equal to 0 and less than or equal to 1',
+          type: 'greater_than_equal',
+        });
+      }
+      if (issues.length > 0) {
+        return validationFail(issues);
+      }
+      if (session.status === 'paused') {
+        return fail(409, 'session_paused', 'This session is paused.');
+      }
+      if (session.status === 'ended') {
+        return fail(409, 'session_ended', 'This session has ended.');
+      }
+      if (session.status !== 'live') {
+        return fail(409, 'session_not_live', 'This session is not live.');
+      }
+      const blockId = payload.block_id as string;
+      const side = payload.side as 0 | 1;
+      const current = session.blocks.find((block) => block.id === session.current_block_id) ?? null;
+      if (!current || current.id !== blockId || current.type !== 'emoji_battle') {
+        return fail(409, 'block_not_active', 'This battle is not the current block.');
+      }
+      if (current.state !== 'pending' && current.state !== 'open') {
+        return fail(409, 'side_selection_closed', 'Side selection is closed for this battle.');
+      }
+      const battle = this.ensureBattle(session, current);
+      const participantId = this.participant.participant.id;
+      const existing = battle.participants.find((row) => row.participant_id === participantId);
+      if (existing) {
+        if (existing.side !== side) {
+          return fail(409, 'side_locked', 'You have already chosen the other side.');
+        }
+        return ok({
+          participant: this.clone(this.participant.participant),
+          state: this.publicState(session.id, participantId),
+        });
+      }
+      battle.participants.push({
+        participant_id: participantId,
+        display_name: this.participant.participant.display_name,
+        side,
+        total: 0,
+      });
+      if (battle.participants.length > 1) {
+        this.recomputeBattleTotals(battle);
+      } else {
+        battle.participant_counts[side] += 1;
+      }
+      session.revision += 1;
+      return ok({
+        participant: this.clone(this.participant.participant),
+        state: this.publicState(session.id, participantId),
+      });
+    }
+
+    if (method === 'POST' && path === '/api/v1/participant/emoji-battle/total') {
+      if (!this.participant) {
+        return fail(401, 'unauthenticated', 'Join a session first.');
+      }
+      const session = this.findSession(this.participant.sessionId);
+      if (!session) {
+        return fail(401, 'unauthenticated', 'Join a session first.');
+      }
+      const payload = asRecord(body);
+      const issues: ValidationIssue[] = [];
+      for (const key of Object.keys(payload)) {
+        if (!['block_id', 'total'].includes(key)) {
+          issues.push({
+            loc: ['body', key],
+            msg: 'Extra inputs are not permitted',
+            type: 'extra_forbidden',
+          });
+        }
+      }
+      if (typeof payload.block_id !== 'string') {
+        issues.push({
+          loc: ['body', 'block_id'],
+          msg: 'Input should be a valid string',
+          type: 'string_type',
+        });
+      } else if (payload.block_id.length < 1 || payload.block_id.length > 36) {
+        issues.push({
+          loc: ['body', 'block_id'],
+          msg: 'String should have between 1 and 36 characters',
+          type: 'string_too_long',
+        });
+      }
+      if (typeof payload.total !== 'number' || !Number.isInteger(payload.total)) {
+        issues.push({
+          loc: ['body', 'total'],
+          msg: 'Input should be a valid integer',
+          type: 'int_type',
+        });
+      } else if (payload.total < 0) {
+        issues.push({
+          loc: ['body', 'total'],
+          msg: 'Input should be greater than or equal to 0',
+          type: 'greater_than_equal',
+        });
+      }
+      if (issues.length > 0) {
+        return validationFail(issues);
+      }
+      if (session.status === 'paused') {
+        return fail(409, 'session_paused', 'This session is paused.');
+      }
+      if (session.status === 'ended') {
+        return fail(409, 'session_ended', 'This session has ended.');
+      }
+      if (session.status !== 'live') {
+        return fail(409, 'session_not_live', 'This session is not live.');
+      }
+      const blockId = payload.block_id as string;
+      const total = payload.total as number;
+      const current = session.blocks.find((block) => block.id === session.current_block_id) ?? null;
+      if (!current || current.id !== blockId || current.type !== 'emoji_battle') {
+        return fail(409, 'block_not_active', 'This battle is not the current block.');
+      }
+      const battle = this.ensureBattle(session, current);
+      if (current.state === 'finalized') {
+        return fail(409, 'battle_finalized', 'This battle has already finished.');
+      }
+      if (current.state !== 'active' || (battle.phase !== 'active' && battle.phase !== 'grace')) {
+        return fail(409, 'battle_not_active', 'This battle is not accepting totals.');
+      }
+      const participantId = this.participant.participant.id;
+      const row = battle.participants.find((item) => item.participant_id === participantId);
+      if (!row) {
+        return fail(409, 'side_not_chosen', 'Choose a side before tapping.');
+      }
+      const accepted = Math.max(row.total, total);
+      row.total = accepted;
+      if (battle.participants.length > 0) {
+        this.recomputeBattleTotals(battle);
+      }
+      return ok({
+        block_id: blockId,
+        accepted_total: accepted,
+        side: row.side,
+        state: 'active',
+        phase: battle.phase,
+        remaining_ms: this.battleRemaining(battle),
       });
     }
 

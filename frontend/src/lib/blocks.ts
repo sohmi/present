@@ -1,4 +1,4 @@
-export type BlockType = 'welcome' | 'content' | 'poll';
+export type BlockType = 'welcome' | 'content' | 'poll' | 'emoji_battle';
 
 export interface WelcomeConfig {
   title: string;
@@ -16,7 +16,12 @@ export interface PollConfig {
   options: string[];
 }
 
-export type BlockConfig = WelcomeConfig | ContentConfig | PollConfig;
+export interface EmojiBattleConfig {
+  title: string;
+  emojis: string[];
+}
+
+export type BlockConfig = WelcomeConfig | ContentConfig | PollConfig | EmojiBattleConfig;
 
 export interface WelcomeBlock {
   id: string;
@@ -39,7 +44,14 @@ export interface PollBlock {
   config: PollConfig;
 }
 
-export type Block = WelcomeBlock | ContentBlock | PollBlock;
+export interface EmojiBattleBlock {
+  id: string;
+  type: 'emoji_battle';
+  position: number;
+  config: EmojiBattleConfig;
+}
+
+export type Block = WelcomeBlock | ContentBlock | PollBlock | EmojiBattleBlock;
 
 export interface PublishedSnapshot {
   title: string;
@@ -55,7 +67,12 @@ export interface BlockMeta {
   dot: string;
 }
 
-export const BLOCK_TYPES: readonly BlockType[] = ['welcome', 'content', 'poll'] as const;
+export const BLOCK_TYPES: readonly BlockType[] = [
+  'welcome',
+  'content',
+  'poll',
+  'emoji_battle',
+] as const;
 
 export const BLOCK_META: Record<BlockType, BlockMeta> = {
   welcome: {
@@ -79,6 +96,13 @@ export const BLOCK_META: Record<BlockType, BlockMeta> = {
     badge: 'bg-green-soft text-green-ink',
     dot: 'bg-green',
   },
+  emoji_battle: {
+    label: 'Emoji battle',
+    blurb: 'Two emojis face off while participants tap to score.',
+    accent: 'border-t-purple',
+    badge: 'bg-purple-soft text-purple-ink',
+    dot: 'bg-purple',
+  },
 };
 
 export const BLOCK_LIMITS = {
@@ -91,12 +115,16 @@ export const BLOCK_LIMITS = {
   pollOption: 100,
   pollMinOptions: 2,
   pollMaxOptions: 8,
+  emojiBattleTitle: 80,
+  emojiBattleEmoji: 16,
+  emojiBattleSides: 2,
 } as const;
 
 export const DEFAULT_BLOCK_CONFIGS: { [K in BlockType]: BlockConfig } = {
   welcome: { title: 'Welcome', body: '' },
   content: { title: 'Content', body: '', image_url: null },
   poll: { question: 'New poll', options: ['Option 1', 'Option 2'] },
+  emoji_battle: { title: 'Emoji battle', emojis: ['🔥', '💧'] },
 };
 
 export interface BlockFormDraft {
@@ -105,6 +133,7 @@ export interface BlockFormDraft {
   image_url?: string;
   question?: string;
   options?: string[];
+  emojis?: string[];
 }
 
 export interface BlockValidationResult {
@@ -122,6 +151,9 @@ export function formFromBlock(block: Block): BlockFormDraft {
       body: block.config.body,
       image_url: block.config.image_url ?? '',
     };
+  }
+  if (block.type === 'emoji_battle') {
+    return { title: block.config.title, emojis: [...block.config.emojis] };
   }
   return { question: block.config.question, options: [...block.config.options] };
 }
@@ -195,6 +227,50 @@ export function validateAndNormalizeBlock(
     return { config: { title, body, image_url }, errors };
   }
 
+  if (type === 'emoji_battle') {
+    const title = (draft.title ?? '').trim();
+    if (title.length > BLOCK_LIMITS.emojiBattleTitle) {
+      errors.push(
+        `Emoji battle title must be at most ${BLOCK_LIMITS.emojiBattleTitle} characters.`,
+      );
+    }
+    const rawEmojis = draft.emojis ?? [];
+    if (rawEmojis.length !== BLOCK_LIMITS.emojiBattleSides) {
+      errors.push(`Provide exactly ${BLOCK_LIMITS.emojiBattleSides} emojis.`);
+    }
+    const emojis = rawEmojis.map((emoji) => emoji.trim());
+    const seen = new Map<string, number>();
+    emojis.forEach((emoji, index) => {
+      const label = `Emoji ${index + 1}`;
+      const characters = [...emoji];
+      if (!emoji) {
+        errors.push(`${label} must not be blank.`);
+        return;
+      }
+      if (characters.length > BLOCK_LIMITS.emojiBattleEmoji) {
+        errors.push(`${label} must be at most ${BLOCK_LIMITS.emojiBattleEmoji} characters.`);
+      }
+      if (
+        characters.some((character) => {
+          const code = character.codePointAt(0) ?? 0;
+          return code < 32 || code === 127;
+        })
+      ) {
+        errors.push(`${label} must not contain control characters.`);
+      }
+      const existing = seen.get(emoji);
+      if (existing !== undefined) {
+        errors.push(`${label} duplicates emoji ${existing + 1}.`);
+        return;
+      }
+      seen.set(emoji, index);
+    });
+    if (errors.length > 0) {
+      return { config: null, errors };
+    }
+    return { config: { title, emojis }, errors };
+  }
+
   const question = (draft.question ?? '').trim();
   const rawOptions = draft.options ?? [];
   if (!question) {
@@ -246,6 +322,14 @@ export function blockSummary(block: Block): string {
     const body = block.config.body.trim();
     return body ? body.split('\n')[0] : 'Untitled content';
   }
+  if (block.type === 'emoji_battle') {
+    const title = block.config.title.trim();
+    if (title) {
+      return title;
+    }
+    const emojis = block.config.emojis.map((emoji) => emoji.trim()).filter(Boolean);
+    return emojis.length === 2 ? `${emojis[0]} vs ${emojis[1]}` : 'Emoji battle';
+  }
   return block.config.question;
 }
 
@@ -257,6 +341,10 @@ export function blockFormDraftFromConfig(type: BlockType, config: BlockConfig): 
   if (type === 'content') {
     const content = config as ContentConfig;
     return { title: content.title, body: content.body, image_url: content.image_url ?? '' };
+  }
+  if (type === 'emoji_battle') {
+    const battle = config as EmojiBattleConfig;
+    return { title: battle.title, emojis: [...battle.emojis] };
   }
   const poll = config as PollConfig;
   return { question: poll.question, options: [...poll.options] };

@@ -45,7 +45,10 @@ export interface ExperienceUpdateInput {
 
 export type SessionStatus = 'lobby' | 'live' | 'paused' | 'ended';
 
-export type BlockState = 'pending' | 'open' | 'closed' | 'revealed';
+export type BlockState =
+  'pending' | 'open' | 'closed' | 'revealed' | 'ready' | 'active' | 'finalized';
+
+export type BattlePhase = 'pending' | 'open' | 'ready' | 'active' | 'grace' | 'finalized';
 
 export type SessionAction =
   'next' | 'previous' | 'open' | 'close' | 'reveal' | 'pause' | 'resume' | 'end';
@@ -57,7 +60,24 @@ export interface HostParticipant {
   connected: boolean;
 }
 
-export type HostBlock = Block & { state: BlockState };
+export interface HostBattleParticipant {
+  participant_id: string;
+  display_name: string;
+  side: number;
+  total: number;
+}
+
+export type HostBlock = Block & {
+  state: BlockState;
+  title?: string;
+  emojis?: string[];
+  phase?: BattlePhase;
+  remaining_ms?: number | null;
+  totals?: number[];
+  participant_counts?: number[];
+  winner_side?: number | null;
+  participants?: HostBattleParticipant[];
+};
 
 export interface PollTally {
   counts: Record<string, number>;
@@ -93,6 +113,7 @@ export interface PublicBlockConfig {
   image_url?: string | null;
   question?: string;
   options?: string[];
+  emojis?: string[];
 }
 
 export interface PublicBlock {
@@ -101,6 +122,15 @@ export interface PublicBlock {
   position: number;
   state: BlockState;
   config: PublicBlockConfig;
+  title?: string;
+  emojis?: string[];
+  phase?: BattlePhase;
+  remaining_ms?: number | null;
+  totals?: number[];
+  participant_counts?: number[];
+  winner_side?: number | null;
+  own_side?: number | null;
+  own_total?: number;
 }
 
 export interface PollDistribution {
@@ -178,6 +208,30 @@ export interface ParticipantSessionResponse {
 export interface JoinInput {
   code: string;
   displayName: string;
+}
+
+export interface BattleSideInput {
+  block_id: string;
+  side: 0 | 1;
+}
+
+export interface BattleTotalInput {
+  block_id: string;
+  total: number;
+}
+
+export interface BattleSideResponse {
+  participant: ParticipantInfo;
+  state: PublicSessionState;
+}
+
+export interface BattleTotalResponse {
+  block_id: string;
+  accepted_total: number;
+  side: number;
+  state: 'active';
+  phase: BattlePhase;
+  remaining_ms: number | null;
 }
 
 export class ApiError extends Error {
@@ -418,6 +472,16 @@ export const api = {
   participantMe: () => apiRequest<ParticipantSessionResponse>('/api/v1/participant/me'),
   submitResponse: (input: SubmitResponseInput) =>
     apiRequest<SubmitResponseResult>('/api/v1/participant/responses', {
+      method: 'POST',
+      body: input,
+    }),
+  chooseBattleSide: (input: BattleSideInput) =>
+    apiRequest<BattleSideResponse>('/api/v1/participant/emoji-battle/side', {
+      method: 'POST',
+      body: input,
+    }),
+  submitBattleTotal: (input: BattleTotalInput) =>
+    apiRequest<BattleTotalResponse>('/api/v1/participant/emoji-battle/total', {
       method: 'POST',
       body: input,
     }),

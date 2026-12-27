@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -242,6 +242,102 @@ describe('experience editor and preview', () => {
       document.querySelectorAll('[data-preview-source] [data-block-type]'),
     ).map((node) => node.getAttribute('data-block-type'));
     expect(publishedTypes).toEqual(['welcome', 'content', 'poll']);
+  });
+
+  it('adds, configures, validates, publishes and previews an emoji battle block', async () => {
+    const user = userEvent.setup();
+    const mockApi = new MockApi({
+      user: makeUser(),
+      experiences: [
+        {
+          id: 'exp-battle',
+          title: 'Battle Draft',
+          draft_version: 1,
+        },
+      ],
+    });
+    installApi(mockApi);
+    renderApp(['/experiences/exp-battle/editor']);
+
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Battle Draft' }),
+    ).toBeInTheDocument();
+    expect(screen.getByText(/emoji battle block from the library/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /add emoji battle/i }));
+    await screen.findByText('Emoji battle block added.');
+    expect(screen.getByLabelText(/^Title/)).toHaveValue('Emoji battle');
+    expect(screen.getByLabelText('Emoji 1')).toHaveValue('🔥');
+    expect(screen.getByLabelText('Emoji 2')).toHaveValue('💧');
+    const draftList = screen.getByRole('list', { name: 'Draft blocks' });
+    const addedPreview = draftList.querySelector('[data-block-type="emoji_battle"]');
+    expect(addedPreview).not.toBeNull();
+    expect(addedPreview).toHaveTextContent('Emoji battle');
+    expect(addedPreview).toHaveTextContent('🔥');
+    expect(addedPreview).toHaveTextContent('💧');
+
+    const emojiOne = screen.getByLabelText('Emoji 1');
+    await user.clear(emojiOne);
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Emoji 1 must not be blank.');
+
+    fireEvent.change(emojiOne, { target: { value: '💧' } });
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('Emoji 2 duplicates emoji 1.');
+
+    fireEvent.change(emojiOne, { target: { value: '🔥'.repeat(17) } });
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Emoji 1 must be at most 16 characters.',
+    );
+
+    fireEvent.change(emojiOne, { target: { value: '⚡\u0007' } });
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Emoji 1 must not contain control characters.',
+    );
+    expect(mockApi.requests.filter((request) => request.method === 'PATCH')).toHaveLength(0);
+
+    const titleInput = screen.getByLabelText(/^Title/);
+    await user.clear(titleInput);
+    await user.type(titleInput, 'Friday clash');
+    fireEvent.change(emojiOne, { target: { value: '🐱' } });
+    fireEvent.change(screen.getByLabelText('Emoji 2'), { target: { value: '🐶' } });
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    await screen.findByText('Block changes saved.');
+
+    const patchRequests = mockApi.requests.filter((request) => request.method === 'PATCH');
+    expect(patchRequests).toHaveLength(1);
+    expect(patchRequests[0].path).toMatch(/^\/api\/v1\/blocks\//);
+    expect(patchRequests[0].body).toEqual({
+      config: { title: 'Friday clash', emojis: ['🐱', '🐶'] },
+    });
+    expect(
+      screen.getByRole('listitem', { name: /Emoji battle block: Friday clash/ }),
+    ).toBeInTheDocument();
+    const updatedPreview = draftList.querySelector('[data-block-type="emoji_battle"]');
+    expect(updatedPreview).toHaveTextContent('Friday clash');
+    expect(updatedPreview).toHaveTextContent('🐱');
+    expect(updatedPreview).toHaveTextContent('🐶');
+
+    await user.click(screen.getByRole('button', { name: 'Publish' }));
+    expect(await screen.findByText('Published revision 1.')).toBeInTheDocument();
+    expect(mockApi.experiences[0].published_snapshot?.blocks[0].config).toEqual({
+      title: 'Friday clash',
+      emojis: ['🐱', '🐶'],
+    });
+
+    await user.click(screen.getByRole('link', { name: 'Preview' }));
+    expect(
+      await screen.findByRole('heading', { level: 1, name: 'Battle Draft' }),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Friday clash' })).toBeInTheDocument();
+    const previewBlocks = document.querySelectorAll(
+      '[data-preview-source] [data-block-type="emoji_battle"]',
+    );
+    expect(previewBlocks).toHaveLength(1);
+    expect(previewBlocks[0]).toHaveTextContent('🐱');
+    expect(previewBlocks[0]).toHaveTextContent('🐶');
   });
 
   it('validates poll configuration client-side before saving', async () => {
