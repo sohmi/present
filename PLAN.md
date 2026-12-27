@@ -1,6 +1,6 @@
 # Interactive Experience Platform — Vertical Slice Build Plan
 
-**Revision:** 3.5 (post-M4 `emoji_battle`: 3 s get-ready + 20 s round + 1 s grace, authoritative running totals capped by active time, in-memory totals flushed every 250 ms, side join/lock, auto-finalisation and overdue recovery)
+**Revision:** 3.6 (post-M4 `emoji_battle`: 3 s get-ready + 20 s round + 1 s grace, authoritative running totals capped by active time, in-memory totals flushed every 250 ms, side join/lock, auto-finalisation and overdue recovery; aggregate lobby participant count in public projections)
 **Status:** Approved direction for implementation — M0–M4 built; `emoji_battle` backend steps 1–6 under implementation (UI follows later)
 **Source:** `interactive_experience_platform_project_blueprint.pdf` (17 pages)
 **Project folder:** `interactive-experience-platform/`
@@ -17,6 +17,8 @@
 > Revision 3.4 changes: Participant and Present are rebuilt around the current block as a full-screen stage with large typography and the block's colour (welcome coral, content soft blue, poll green); block changes enter with a short transition, result bars grow and update with a short animation, and all motion is disabled under `prefers-reduced-motion`.
 >
 > Revision 3.5 changes: `emoji_battle` is redesigned around a 3-second get-ready phase, a 20-second active round and a 1-second grace window; phones report a running total every 500 ms instead of batches; the server keeps the highest accepted total per participant capped at `20 + 15 × active seconds`; each phone chooses and locks a side; totals live in memory and are persisted (with one revision bump and broadcast) at most every 250 ms and again before finalisation; no batch table, token bucket or 429 tap path exists. This revision also adds automatic finalisation, pause/resume deadline freezing, overdue recovery, public live battle scores, tie handling (including 0–0) and the 50-player/20-second load requirement. The old batch-ID/token-bucket/1 Hz design in §15 is superseded.
+>
+> Revision 3.6 changes: the shared public projection and `GET /sessions/{id}/present` include an aggregate `participant_count` (a number only — no names or roster), updated on join broadcasts. Present's lobby shows "N players in" and bounces the number when it rises, with motion disabled under `prefers-reduced-motion`.
 
 ---
 
@@ -260,7 +262,7 @@ The Present/projector screen is host-authenticated and connects to the **public*
 - for the current `emoji_battle`: `title`, `emojis`, `state`, `phase` (`pending`/`open`/`ready`/`active`/`grace`/`finalized`), server-computed `remaining_ms`, per-side totals and participant counts, `winner_side` when finalized, and per-participant `(side, total)` rows (host projection only)
 
 **Public projection:**
-- join code + join URL, status (`lobby`/`live`/`paused`/`ended`), revision, current block id
+- join code + join URL, aggregate `participant_count` (the number of participants who have joined; never names or a roster), status (`lobby`/`live`/`paused`/`ended`), revision, current block id
 - the current block's public fields and state:
   - display block: type, title, body, image URL, state
   - **current pending poll: type and question only — options are NOT sent.** Phones and the Present screen show **"Waiting for the poll to open"**.
@@ -349,7 +351,7 @@ Server-side block config validation:
 | POST | `/sessions` | `{experience_id}` → copies published snapshot into `session_blocks`; status `lobby`; unique 6-char code (alphabet 32 unambiguous chars, regenerate on collision); returns host state |
 | GET | `/sessions?status=` | host's sessions (including those of soft-deleted experiences), recent first; each includes stored `experience_title` |
 | GET | `/sessions/{id}` | host projection |
-| GET | `/sessions/{id}/present` | host-authenticated; returns join URL/code (also embedded in public projection) |
+| GET | `/sessions/{id}/present` | host-authenticated; returns join URL/code (also embedded in public projection) and aggregate `participant_count` (number only; no names) |
 | POST | `/sessions/{id}/control` | `{action}` where action ∈ `next`, `previous`, `open`, `close`, `reveal`, `pause`, `resume`, `end`; returns updated host state. For a current `emoji_battle`, `open` on `open` starts the round (`ready`), `reveal` finalizes early, `next`/`previous`/`end` finalize, `close` is rejected. |
 
 ### Participant (participant cookie; no account)
@@ -473,10 +475,10 @@ Simultaneous votes from different participants: serialized by the session lock, 
   - *Dashboard* — experience cards with colour accents, create action, recent sessions (including ended sessions from deleted experiences).
   - *Editor* — three panes: block library (left), canvas (centre), configuration (right); publish with revision indicator; up/down + drag reorder.
   - *Control room* — host projection: large participant count + connected count, active block, contextual primary action (pending poll: **Open poll**; open poll: Close / Reveal; closed poll: **Reopen poll** / Reveal), next/previous, pause, end, live tally, link to Present.
-  - *Present* — public projection at projector scale: a full-screen current-block stage tinted by block type (welcome coral, content soft blue, poll green) with large typography, a brief block-change transition, and compact persistent join code/QR chrome; ladder-free lobby hero with huge join code and large QR; results chart only while a revealed poll is current with animated bars; a current pending poll shows its question and "Waiting for the poll to open" (no options).
+  - *Present* — public projection at projector scale: a full-screen current-block stage tinted by block type (welcome coral, content soft blue, poll green) with large typography, a brief block-change transition, and compact persistent join code/QR chrome; ladder-free lobby hero with huge join code, large QR and "N players in" (number bounces when it rises, disabled under reduced motion); results chart only while a revealed poll is current with animated bars; a current pending poll shows its question and "Waiting for the poll to open" (no options).
   - *Participant* — mobile-first full-screen block stage tinted by block type with large text, ≥48 px tap targets, clear submitted state, works from 320 px width; brief block-change transition; no navigation controls; a pending poll shows "Waiting for the poll to open" with the question and no options; animated live/revealed result bars.
   - *`emoji_battle` (UI later)* — battle block colour distinct from poll; phones show the two emoji sides, side choice/lock, server-driven get-ready and round countdown, large tap button(s) with immediate local feedback while server totals remain authoritative, and final winner/tie result. **The tap button must prevent zoom, text selection and long-press context menus** (touch-action, user-select, contextmenu handling). Present shows the two emoji sides, live per-side totals and the final result. Reduced-motion disables battle transitions/pulses.
-- Accessibility: focus rings, contrast ≥ 4.5:1, reduced-motion respected (no block transition, vote-pop, battle pulse or bar animation under `prefers-reduced-motion`), keyboard-accessible reorder.
+- Accessibility: focus rings, contrast ≥ 4.5:1, reduced-motion respected (no block transition, lobby count bounce, vote-pop, battle pulse or bar animation under `prefers-reduced-motion`), keyboard-accessible reorder.
 
 ---
 
