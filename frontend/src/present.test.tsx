@@ -20,6 +20,19 @@ function pollResultRow(container: HTMLElement, option: string): HTMLElement {
   return row;
 }
 
+function stubReducedMotion(matches: boolean): void {
+  vi.stubGlobal('matchMedia', (query: string) => ({
+    matches: query === '(prefers-reduced-motion: reduce)' && matches,
+    media: query,
+    onchange: null,
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+    addListener: vi.fn(),
+    removeListener: vi.fn(),
+    dispatchEvent: vi.fn(),
+  }));
+}
+
 describe('Present screen', () => {
   beforeEach(() => {
     clearCsrfTokenCache();
@@ -354,6 +367,379 @@ describe('Present screen', () => {
     expect(screen.queryByTestId('reveal-confetti')).not.toBeInTheDocument();
     expect(document.querySelectorAll('.poll-bar-fill-race')).toHaveLength(0);
     expect(screen.getByTestId('submission-count')).toHaveTextContent('3 votes in');
+  });
+
+  it('shows the emoji battle sides and tug-of-war bar, counts down get ready, and highlights the last five seconds', async () => {
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 'b1',
+          experience_title: 'Emoji Showdown',
+          status: 'live',
+          join_code: 'BATTLE',
+          revision: 1,
+          current_block_id: 'battle-1',
+          blocks: [
+            {
+              id: 'battle-1',
+              type: 'emoji_battle',
+              position: 0,
+              state: 'open',
+              config: { title: 'Frogs vs Octopuses', emojis: ['🐸', '🐙'] },
+              battle: {
+                phase: 'open',
+                remaining_ms: null,
+                totals: [0, 0],
+                participant_counts: [0, 0],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/b1/present']);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('present-join-code')).toHaveTextContent('BATTLE'),
+    );
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('b1')));
+
+    const stage = screen.getByTestId('present-battle');
+    expect(stage).toHaveClass('block-enter', 'bg-[#15102B]', 'text-white');
+    expect(stage).toHaveAttribute('data-block-type', 'emoji_battle');
+    expect(stage).toHaveAttribute('data-phase', 'open');
+    expect(
+      screen.getByRole('heading', { level: 2, name: 'Frogs vs Octopuses' }),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('present-battle-side-0')).toHaveTextContent('🐸');
+    expect(screen.getByTestId('present-battle-side-1')).toHaveTextContent('🐙');
+    expect(screen.getByTestId('present-battle-score-0')).toHaveTextContent('0');
+    expect(screen.getByTestId('present-battle-score-1')).toHaveTextContent('0');
+    expect(screen.getByTestId('present-battle-waiting')).toHaveTextContent('Pick your side!');
+    expect(screen.getByTestId('present-battle-tug-fill-0').style.width).toBe('50%');
+    expect(screen.getByTestId('present-battle-tug-fill-1').style.width).toBe('50%');
+    expect(screen.getByTestId('present-battle-tug-marker').style.left).toBe('50%');
+
+    const session = mockApi.sessions[0];
+    const battle = session.battles['battle-1'];
+    vi.useFakeTimers();
+    session.blocks[0].state = 'ready';
+    battle.phase = 'ready';
+    battle.remaining_ms = 3000;
+    session.revision = 2;
+    act(() => socket.emit(mockApi.publicState('b1')));
+
+    expect(screen.getByTestId('present-battle-ready')).toHaveTextContent('Get ready');
+    expect(screen.getByTestId('present-battle-countdown')).toHaveTextContent('3');
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByTestId('present-battle-countdown')).toHaveTextContent('2');
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByTestId('present-battle-countdown')).toHaveTextContent('1');
+
+    session.blocks[0].state = 'active';
+    battle.phase = 'active';
+    battle.remaining_ms = 6000;
+    battle.totals = [5, 3];
+    battle.participant_counts = [2, 1];
+    session.revision = 3;
+    act(() => socket.emit(mockApi.publicState('b1')));
+
+    expect(screen.getByTestId('present-battle-active')).toBeInTheDocument();
+    expect(screen.getByTestId('present-battle-time-left')).toHaveTextContent('6');
+    expect(screen.getByTestId('present-battle-time-left')).toHaveAttribute('data-urgent', 'false');
+    expect(screen.getByTestId('present-battle-score-0')).toHaveTextContent('5');
+    expect(screen.getByTestId('present-battle-score-1')).toHaveTextContent('3');
+    expect(screen.getByTestId('present-battle-tug-fill-0').style.width).toBe('62.5%');
+    expect(screen.getByTestId('present-battle-tug-fill-1').style.width).toBe('37.5%');
+    expect(screen.getByTestId('present-battle-tug-marker').style.left).toBe('62.5%');
+
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByTestId('present-battle-time-left')).toHaveTextContent('5');
+    expect(screen.getByTestId('present-battle-time-left')).toHaveAttribute('data-urgent', 'true');
+    expect(screen.getByTestId('present-battle-time-left')).toHaveClass(
+      'text-[#FF5C8A]',
+      'present-battle-urgent',
+    );
+    expect(screen.getByText('Final seconds!')).toBeInTheDocument();
+    expect(screen.getByText('Tap now!')).toBeInTheDocument();
+
+    battle.totals = [7, 3];
+    battle.remaining_ms = 5000;
+    session.revision = 4;
+    act(() => socket.emit(mockApi.publicState('b1')));
+    expect(screen.getByTestId('present-battle-tug-fill-0').style.width).toBe('70%');
+    expect(screen.getByTestId('present-battle-tug-fill-1').style.width).toBe('30%');
+    expect(screen.getByTestId('present-battle-tug-marker').style.left).toBe('70%');
+    expect(screen.getByTestId('present-battle-tug')).toHaveAttribute(
+      'aria-label',
+      'Tug of war: 🐸 7, 🐙 3',
+    );
+    expect(screen.getByTestId('present-battle-score-0')).toHaveTextContent('7');
+
+    // Pausing freezes the public countdown and shows the session banner.
+    session.status = 'paused';
+    session.revision = 5;
+    act(() => socket.emit(mockApi.publicState('b1')));
+    expect(screen.getByText('Session paused')).toBeInTheDocument();
+    expect(stage).toHaveAttribute('data-paused', 'true');
+    expect(screen.getByTestId('present-battle-time-left')).toHaveTextContent('5');
+    act(() => vi.advanceTimersByTime(2000));
+    expect(screen.getByTestId('present-battle-time-left')).toHaveTextContent('5');
+
+    session.status = 'live';
+    session.revision = 6;
+    act(() => socket.emit(mockApi.publicState('b1')));
+    expect(stage).toHaveAttribute('data-paused', 'false');
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByTestId('present-battle-time-left')).toHaveTextContent('4');
+
+    battle.phase = 'grace';
+    battle.remaining_ms = 1000;
+    session.revision = 7;
+    act(() => socket.emit(mockApi.publicState('b1')));
+    expect(stage).toHaveAttribute('data-phase', 'grace');
+    expect(screen.getByTestId('present-battle-time-left')).toHaveTextContent('1');
+    expect(screen.getByTestId('present-battle-time-left')).toHaveAttribute('data-urgent', 'true');
+    vi.useRealTimers();
+  });
+
+  it('celebrates the winning side with confetti and highlights the tug-of-war winner', async () => {
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 'b2',
+          experience_title: 'Emoji Showdown',
+          status: 'live',
+          join_code: 'WINNER',
+          revision: 1,
+          current_block_id: 'battle-1',
+          blocks: [
+            {
+              id: 'battle-1',
+              type: 'emoji_battle',
+              position: 0,
+              state: 'open',
+              config: { title: 'Frogs vs Octopuses', emojis: ['🐸', '🐙'] },
+              battle: {
+                phase: 'open',
+                remaining_ms: null,
+                totals: [0, 0],
+                participant_counts: [0, 0],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/b2/present']);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('present-join-code')).toHaveTextContent('WINNER'),
+    );
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('b2')));
+
+    const session = mockApi.sessions[0];
+    const battle = session.battles['battle-1'];
+    session.blocks[0].state = 'finalized';
+    battle.phase = 'finalized';
+    battle.remaining_ms = 0;
+    battle.totals = [12, 7];
+    battle.participant_counts = [3, 2];
+    battle.winner_side = 0;
+    session.revision = 2;
+    act(() => socket.emit(mockApi.publicState('b2')));
+
+    expect(screen.getByTestId('present-battle-result')).toBeInTheDocument();
+    expect(screen.getByTestId('present-battle-winner')).toHaveTextContent('🐸 wins!');
+    expect(screen.getByTestId('present-battle-winner')).toHaveClass('reveal-winner-pop');
+    expect(screen.getByTestId('present-battle-final-score')).toHaveTextContent('🐸 12 – 7 🐙');
+    expect(screen.getByTestId('present-battle-score-0')).toHaveTextContent('12');
+    expect(screen.getByTestId('present-battle-score-1')).toHaveTextContent('7');
+    expect(screen.getByTestId('present-battle-side-0')).toHaveAttribute('data-winner', 'true');
+    expect(screen.getByTestId('present-battle-side-1')).not.toHaveAttribute('data-winner');
+    expect(
+      within(screen.getByTestId('present-battle-side-0')).getByText('Winner'),
+    ).toBeInTheDocument();
+    expect(screen.getByTestId('present-battle-tug-fill-0').style.width).toBe('63.2%');
+    expect(screen.getByTestId('present-battle-tug-fill-1').style.width).toBe('36.8%');
+    expect(screen.getByTestId('present-battle-tug-marker').style.left).toBe('63.2%');
+    const confetti = screen.getByTestId('present-battle-confetti');
+    expect(confetti).toHaveAttribute('aria-hidden', 'true');
+    expect(confetti.querySelectorAll('.confetti-piece').length).toBeGreaterThan(0);
+    expect(screen.queryByText("It's a tie!")).not.toBeInTheDocument();
+  });
+
+  it('handles ties and zero-tap battles without a winner or confetti', async () => {
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 'b3',
+          experience_title: 'Even Match',
+          status: 'live',
+          join_code: 'TIEBAT',
+          revision: 1,
+          current_block_id: 'battle-1',
+          blocks: [
+            {
+              id: 'battle-1',
+              type: 'emoji_battle',
+              position: 0,
+              state: 'finalized',
+              config: { title: 'Stars vs Moons', emojis: ['⭐', '🌙'] },
+              battle: {
+                phase: 'finalized',
+                remaining_ms: 0,
+                totals: [5, 5],
+                participant_counts: [2, 2],
+                winner_side: null,
+              },
+            },
+          ],
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/b3/present']);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('present-join-code')).toHaveTextContent('TIEBAT'),
+    );
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('b3')));
+
+    expect(screen.getByTestId('present-battle-winner')).toHaveTextContent("It's a tie!");
+    expect(screen.getByTestId('present-battle-tie')).toHaveTextContent(
+      'Both sides matched each other tap for tap.',
+    );
+    expect(screen.getByTestId('present-battle-final-score')).toHaveTextContent('⭐ 5 – 5 🌙');
+    expect(screen.queryByTestId('present-battle-confetti')).not.toBeInTheDocument();
+    expect(document.querySelector('[data-winner="true"]')).toBeNull();
+    expect(screen.getByTestId('present-battle-tug-fill-0').style.width).toBe('50%');
+    expect(screen.getByTestId('present-battle-tug-fill-1').style.width).toBe('50%');
+    expect(screen.getByTestId('present-battle-tug-marker').style.left).toBe('50%');
+
+    const session = mockApi.sessions[0];
+    const battle = session.battles['battle-1'];
+    battle.totals = [0, 0];
+    battle.participant_counts = [0, 0];
+    battle.winner_side = null;
+    session.revision = 2;
+    act(() => socket.emit(mockApi.publicState('b3')));
+
+    expect(screen.getByTestId('present-battle-winner')).toHaveTextContent("It's a tie!");
+    expect(screen.getByTestId('present-battle-no-taps')).toHaveTextContent(
+      'No taps were cast on either side.',
+    );
+    expect(screen.queryByTestId('present-battle-tie')).not.toBeInTheDocument();
+    expect(screen.getByTestId('present-battle-final-score')).toHaveTextContent('⭐ 0 – 0 🌙');
+    expect(screen.getByTestId('present-battle-score-0')).toHaveTextContent('0');
+    expect(screen.getByTestId('present-battle-score-1')).toHaveTextContent('0');
+    expect(screen.getByTestId('present-battle-tug-fill-0').style.width).toBe('50%');
+    expect(screen.getByTestId('present-battle-tug-marker').style.left).toBe('50%');
+    expect(screen.queryByTestId('present-battle-confetti')).not.toBeInTheDocument();
+  });
+
+  it('respects reduced motion for confetti, last-seconds pulses, and tug transitions', async () => {
+    stubReducedMotion(true);
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 'b4',
+          experience_title: 'Calm Clash',
+          status: 'live',
+          join_code: 'CALM23',
+          revision: 1,
+          current_block_id: 'battle-1',
+          blocks: [
+            {
+              id: 'battle-1',
+              type: 'emoji_battle',
+              position: 0,
+              state: 'open',
+              config: { title: 'Frogs vs Foxes', emojis: ['🐸', '🦊'] },
+              battle: {
+                phase: 'open',
+                remaining_ms: null,
+                totals: [0, 0],
+                participant_counts: [0, 0],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/b4/present']);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('present-join-code')).toHaveTextContent('CALM23'),
+    );
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('b4')));
+
+    const session = mockApi.sessions[0];
+    const battle = session.battles['battle-1'];
+    vi.useFakeTimers();
+    session.blocks[0].state = 'active';
+    battle.phase = 'active';
+    battle.remaining_ms = 4000;
+    battle.totals = [4, 2];
+    battle.participant_counts = [2, 1];
+    session.revision = 2;
+    act(() => socket.emit(mockApi.publicState('b4')));
+
+    const timeLeft = screen.getByTestId('present-battle-time-left');
+    expect(timeLeft).toHaveTextContent('4');
+    expect(timeLeft).toHaveAttribute('data-urgent', 'true');
+    expect(timeLeft).toHaveClass('text-[#FF5C8A]');
+    expect(timeLeft).not.toHaveClass('present-battle-urgent');
+    expect(screen.getByText('Final seconds!')).toBeInTheDocument();
+    expect(screen.getByTestId('present-battle-tug-fill-0')).toHaveClass(
+      'motion-reduce:transition-none',
+    );
+    expect(screen.getByTestId('present-battle-tug-marker')).toHaveClass(
+      'motion-reduce:transition-none',
+    );
+    const battleCss =
+      document.querySelector('[data-testid="present-battle"] style')?.textContent ?? '';
+    expect(battleCss).toContain('prefers-reduced-motion: reduce');
+    expect(battleCss).toContain('animation: none');
+    expect(battleCss).toContain('transition: none');
+
+    session.blocks[0].state = 'finalized';
+    battle.phase = 'finalized';
+    battle.remaining_ms = 0;
+    battle.totals = [4, 9];
+    battle.participant_counts = [2, 3];
+    battle.winner_side = 1;
+    session.revision = 3;
+    act(() => socket.emit(mockApi.publicState('b4')));
+
+    expect(screen.getByTestId('present-battle-winner')).toHaveTextContent('🦊 wins!');
+    expect(screen.getByTestId('present-battle-winner')).not.toHaveClass('reveal-winner-pop');
+    expect(screen.getByTestId('present-battle-final-score')).toHaveTextContent('🐸 4 – 9 🦊');
+    expect(screen.getByTestId('present-battle-side-1')).toHaveAttribute('data-winner', 'true');
+    expect(screen.getByTestId('present-battle-tug-fill-0').style.width).toBe('30.8%');
+    expect(screen.getByTestId('present-battle-tug-fill-1').style.width).toBe('69.2%');
+    expect(screen.getByTestId('present-battle-tug-marker').style.left).toBe('30.8%');
+    expect(screen.queryByTestId('present-battle-confetti')).not.toBeInTheDocument();
+    vi.useRealTimers();
   });
 
   it('shows a load error for unknown sessions', async () => {
