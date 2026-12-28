@@ -144,6 +144,35 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
     )
     .toBe('none');
 
+  // Sound starts off until the host clicks the toggle, which unlocks Web Audio.
+  // An oscillator spy counts synthesized cues without needing audio output.
+  const soundToggle = presentPage.getByTestId('present-sound-toggle');
+  await expect(soundToggle).toHaveText('Sound on');
+  await expect(presentPage.getByRole('button')).toHaveCount(1);
+  await presentPage.evaluate(() => {
+    const target = window as typeof window & { __presentOscillatorStarts?: number };
+    target.__presentOscillatorStarts = 0;
+    const originalCreateOscillator = target.AudioContext.prototype.createOscillator;
+    target.AudioContext.prototype.createOscillator = function createOscillator() {
+      const oscillator = originalCreateOscillator.call(this);
+      const originalStart = oscillator.start.bind(oscillator);
+      oscillator.start = (when?: number) => {
+        target.__presentOscillatorStarts = (target.__presentOscillatorStarts ?? 0) + 1;
+        originalStart(when);
+      };
+      return oscillator;
+    };
+  });
+  const oscillatorStarts = () =>
+    presentPage.evaluate(
+      () =>
+        (window as typeof window & { __presentOscillatorStarts?: number })
+          .__presentOscillatorStarts ?? 0,
+    );
+  await soundToggle.click();
+  await expect(soundToggle).toHaveText('Mute');
+  expect(await oscillatorStarts()).toBe(0);
+
   // Two independent phone browser contexts join: one via the link, one via /join.
   const phoneAContext = await browser.newContext({
     baseURL: baseUrl,
@@ -193,6 +222,10 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
     )
     .toBe('none');
   await expect(presentPage.getByText('Asha', { exact: true })).toHaveCount(0);
+  // The live join played one synthesized pop; muting silences the next join.
+  expect(await oscillatorStarts()).toBe(1);
+  await soundToggle.click();
+  await expect(soundToggle).toHaveText('Sound on');
 
   await presentPage.emulateMedia({ reducedMotion: 'no-preference' });
   await phoneB.goto('/join');
@@ -216,6 +249,10 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
     )
     .toContain('lobby-count-bounce');
   await expect(presentPage.getByText('Ben', { exact: true })).toHaveCount(0);
+  expect(await oscillatorStarts()).toBe(1);
+  // Turning sound back on resumes cues for later live events.
+  await soundToggle.click();
+  await expect(soundToggle).toHaveText('Mute');
 
   // Phones have no navigation, voting controls or text inputs in the lobby.
   for (const phone of [phoneA, phoneB]) {
@@ -277,7 +314,7 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
     await expect(view.getByText('Option 2')).toHaveCount(0);
     await expect(view.getByTestId('submission-count')).toHaveCount(0);
     await expect(view.getByTestId('poll-results')).toHaveCount(0);
-    await expect(view.getByRole('button')).toHaveCount(0);
+    await expect(view.locator('button:not([data-testid="present-sound-toggle"])')).toHaveCount(0);
     await expect(view.getByRole('radio')).toHaveCount(0);
   }
   expect(
@@ -297,7 +334,10 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   await expect(presentPage.getByTestId('submission-count')).toHaveText('0 votes in');
   await expect(presentPage.getByTestId('poll-waiting')).toHaveCount(0);
   await expect(presentPage.getByTestId('poll-results')).toHaveCount(0);
-  await expect(presentPage.getByRole('button')).toHaveCount(0);
+  await expect(presentPage.locator('button:not([data-testid="present-sound-toggle"])')).toHaveCount(
+    0,
+  );
+  await expect(presentPage.getByTestId('present-sound-toggle')).toBeVisible();
   await expect(presentPage.getByRole('radio')).toHaveCount(0);
   await expect(presentPage.getByText(/\(\d+%\)/)).toHaveCount(0);
   for (const phone of [phoneA, phoneB]) {
@@ -511,7 +551,11 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   }
   await expect(presentResults.getByTestId('poll-tie')).toBeVisible();
   await expect(presentPage.getByTestId('submission-count')).toHaveText('2 votes in');
-  await expect(presentPage.getByRole('button')).toHaveCount(0);
+  // Reduced motion skips the reveal countdown, so the live fanfare plays at once.
+  expect(await oscillatorStarts()).toBe(5);
+  await expect(presentPage.locator('button:not([data-testid="present-sound-toggle"])')).toHaveCount(
+    0,
+  );
   await expect(presentPage.getByRole('radio')).toHaveCount(0);
   await expect(presentPage.getByTestId('reveal-countdown')).toHaveCount(0);
   await expect(presentPage.getByTestId('reveal-confetti')).toHaveCount(0);
