@@ -6,9 +6,12 @@ import { PresentBattle } from '../../components/PresentBattle';
 import { PublicBlockCard } from '../../components/PublicBlockCard';
 import { SessionStatusBadge } from '../../components/SessionStatusBadge';
 import { ApiError, type PublicSessionState } from '../../lib/api';
+import { REVEAL_COUNTDOWN_SECONDS, REVEAL_COUNTDOWN_STEP_MS } from '../../lib/pollReveal';
+import { finalizedBattleResult } from '../../lib/presentSound';
 import { usePresent } from '../../lib/sessions';
 import { usePollRevealSignal } from '../../lib/usePollRevealSignal';
 import { usePrefersReducedMotion } from '../../lib/usePrefersReducedMotion';
+import { usePresentSound } from '../../lib/usePresentSound';
 import { useRevisionedSocket, type SnapshotDelivery } from '../../lib/ws';
 
 interface LivePublicState {
@@ -21,6 +24,7 @@ export function Present() {
   const sessionId = id ?? '';
   const presentQuery = usePresent(id);
   const reducedMotion = usePrefersReducedMotion();
+  const { soundOn, toggleSound, playSound } = usePresentSound();
   const [live, setLive] = useState<LivePublicState | null>(null);
   const currentState = live && live.sessionId === sessionId ? live.snapshot : null;
   const { signal: revealSignal, observeSnapshot } = usePollRevealSignal(sessionId, currentState);
@@ -28,6 +32,11 @@ export function Present() {
     currentState?.participant_count ?? presentQuery.data?.participant_count ?? 0;
   const [bounceToken, setBounceToken] = useState(0);
   const previousParticipantCount = useRef<number | null>(null);
+  const previousSnapshotRef = useRef<{
+    sessionId: string;
+    snapshot: PublicSessionState;
+  } | null>(null);
+  const playedRevealRef = useRef<number | null>(null);
 
   useEffect(() => {
     const previous = previousParticipantCount.current;
@@ -40,17 +49,47 @@ export function Present() {
   const handleSnapshot = useCallback(
     (snapshot: PublicSessionState, delivery: SnapshotDelivery) => {
       observeSnapshot(snapshot, delivery);
-      setLive((previous) => {
+      const previous = previousSnapshotRef.current;
+      const previousSnapshot =
+        previous && previous.sessionId === sessionId ? previous.snapshot : null;
+      if (!previousSnapshot || snapshot.revision >= previousSnapshot.revision) {
+        previousSnapshotRef.current = { sessionId, snapshot };
+        if (
+          delivery.live &&
+          previousSnapshot &&
+          snapshot.session_id === previousSnapshot.session_id &&
+          snapshot.participant_count > previousSnapshot.participant_count
+        ) {
+          playSound('join');
+        }
+        if (
+          delivery.live &&
+          previousSnapshot &&
+          snapshot.session_id === previousSnapshot.session_id &&
+          snapshot.current_block &&
+          previousSnapshot.current_block_id === snapshot.current_block_id &&
+          previousSnapshot.current_block?.id === snapshot.current_block.id &&
+          finalizedBattleResult(previousSnapshot.current_block) === 'none' &&
+          finalizedBattleResult(snapshot.current_block) === 'winner'
+        ) {
+          playSound('fanfare');
+        }
+      }
+      setLive((previousLive) => {
         const previousSnapshot =
-          previous && previous.sessionId === sessionId ? previous.snapshot : null;
+          previousLive && previousLive.sessionId === sessionId ? previousLive.snapshot : null;
         if (previousSnapshot && snapshot.revision < previousSnapshot.revision) {
-          return previous;
+          return previousLive;
         }
         return { sessionId, snapshot };
       });
     },
-    [observeSnapshot, sessionId],
+    [observeSnapshot, playSound, sessionId],
   );
+
+  const playCountdownBeep = useCallback(() => {
+    playSound('countdown');
+  }, [playSound]);
 
   useRevisionedSocket<PublicSessionState>({
     path: sessionId ? `/ws/v1/public/${encodeURIComponent(sessionId)}` : null,
@@ -71,6 +110,25 @@ export function Present() {
     revealSignal.blockId === currentBlock.id
       ? revealSignal.token
       : null;
+
+  useEffect(() => {
+    if (blockRevealSignal === null || playedRevealRef.current === blockRevealSignal) {
+      return;
+    }
+    if (reducedMotion) {
+      playedRevealRef.current = blockRevealSignal;
+      playSound('fanfare');
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      if (playedRevealRef.current === blockRevealSignal) {
+        return;
+      }
+      playedRevealRef.current = blockRevealSignal;
+      playSound('fanfare');
+    }, REVEAL_COUNTDOWN_SECONDS * REVEAL_COUNTDOWN_STEP_MS);
+    return () => window.clearTimeout(timer);
+  }, [blockRevealSignal, playSound, reducedMotion]);
 
   if (!joinCode) {
     if (presentQuery.isError) {
@@ -129,6 +187,14 @@ export function Present() {
           >
             Back to control room
           </Link>
+          <button
+            type="button"
+            data-testid="present-sound-toggle"
+            onClick={toggleSound}
+            className="rounded-pill border border-white/20 bg-white/[0.06] px-3 py-2 text-sm font-semibold text-white transition-colors duration-150 hover:bg-white/10 motion-reduce:transition-none"
+          >
+            {soundOn ? 'Mute' : 'Sound on'}
+          </button>
         </div>
 
         {showHeaderJoin ? (
@@ -330,6 +396,7 @@ export function Present() {
                 key={currentBlock.id}
                 block={currentBlock}
                 paused={status === 'paused'}
+                onCountdownBeep={playCountdownBeep}
               />
             ) : (
               <PublicBlockCard

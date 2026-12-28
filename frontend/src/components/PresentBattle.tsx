@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { BattlePhase, PublicBlock } from '../lib/api';
 import { usePrefersReducedMotion } from '../lib/usePrefersReducedMotion';
@@ -146,6 +146,8 @@ function SidePanel({ side, emoji, total, count, finalized, won }: SidePanelProps
 interface PresentBattleProps {
   block: PublicBlock;
   paused?: boolean;
+  /** Called once per positive second in the get-ready and final-five-second countdowns. */
+  onCountdownBeep?: () => void;
 }
 
 /**
@@ -153,7 +155,7 @@ interface PresentBattleProps {
  * from the public snapshot; the countdown ticks locally from the latest
  * server-provided `remaining_ms` and resets whenever a snapshot arrives.
  */
-export function PresentBattle({ block, paused = false }: PresentBattleProps) {
+export function PresentBattle({ block, paused = false, onCountdownBeep }: PresentBattleProps) {
   const reducedMotion = usePrefersReducedMotion();
   const phase = resolvePhase(block);
   const emojis: [string, string] = [
@@ -173,6 +175,24 @@ export function PresentBattle({ block, paused = false }: PresentBattleProps) {
     ticking,
     `${block.id}:${phase}:${serverRemaining ?? 'none'}`,
   );
+  const lastCountdownBeepRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (paused || seconds <= 0 || !onCountdownBeep) {
+      return;
+    }
+    const ready = phase === 'ready';
+    const finalSeconds = (phase === 'active' || phase === 'grace') && seconds <= 5;
+    if (!ready && !finalSeconds) {
+      return;
+    }
+    const beepKey = `${block.id}:${ready ? 'ready' : 'final'}:${seconds}`;
+    if (lastCountdownBeepRef.current === beepKey) {
+      return;
+    }
+    lastCountdownBeepRef.current = beepKey;
+    onCountdownBeep();
+  }, [block.id, onCountdownBeep, paused, phase, seconds]);
 
   const totalTaps = totals[0] + totals[1];
   const finalized = phase === 'finalized';

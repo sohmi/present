@@ -1,8 +1,9 @@
-import { act, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { clearCsrfTokenCache } from './lib/api';
 import { REVEAL_COUNTDOWN_STEP_MS } from './lib/pollReveal';
+import { FakeAudioContext } from './test/fakeAudio';
 import { MockApi, makeUser } from './test/mockApi';
 import { renderApp } from './test/renderApp';
 import { MockWebSocket } from './test/mockWebSocket';
@@ -33,10 +34,29 @@ function stubReducedMotion(matches: boolean): void {
   }));
 }
 
+function stubAudioContext(): void {
+  FakeAudioContext.reset();
+  vi.stubGlobal('AudioContext', FakeAudioContext);
+}
+
+function enableSound(): FakeAudioContext {
+  const toggle = screen.getByRole('button', { name: 'Sound on' });
+  fireEvent.click(toggle);
+  expect(screen.getByRole('button', { name: 'Mute' })).toBeInTheDocument();
+  return FakeAudioContext.latest();
+}
+
+function expectOnlyPresentButton(): HTMLElement {
+  const toggle = screen.getByTestId('present-sound-toggle');
+  expect(screen.getAllByRole('button')).toEqual([toggle]);
+  return toggle;
+}
+
 describe('Present screen', () => {
   beforeEach(() => {
     clearCsrfTokenCache();
     MockWebSocket.reset();
+    FakeAudioContext.reset();
   });
 
   afterEach(() => {
@@ -238,7 +258,7 @@ describe('Present screen', () => {
     expect(screen.queryByRole('list', { name: 'Poll options' })).not.toBeInTheDocument();
     expect(screen.queryByTestId('submission-count')).not.toBeInTheDocument();
     expect(screen.queryByTestId('poll-results')).not.toBeInTheDocument();
-    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expectOnlyPresentButton();
     expect(screen.queryAllByRole('radio')).toHaveLength(0);
 
     // Open poll: options and "N votes in" appear, still no distribution.
@@ -270,7 +290,7 @@ describe('Present screen', () => {
     expect(screen.queryByTestId('poll-bars')).not.toBeInTheDocument();
     expect(screen.queryByText(/67%/)).not.toBeInTheDocument();
     expect(screen.queryByText(/33%/)).not.toBeInTheDocument();
-    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expectOnlyPresentButton();
     expect(screen.queryAllByRole('radio')).toHaveLength(0);
 
     // A stale pending snapshot does not roll the view back.
@@ -344,7 +364,7 @@ describe('Present screen', () => {
     expect(fills[0].style.transform).toContain('scaleX(0.67)');
     expect(fills[1].style.transform).toContain('scaleX(0.33)');
     expect(screen.getByTestId('submission-count')).toHaveTextContent('3 votes in');
-    expect(screen.queryAllByRole('button')).toHaveLength(0);
+    expectOnlyPresentButton();
 
     // Host advances to the content block: results disappear with the poll.
     session.current_block_id = 'content-1';
@@ -858,6 +878,618 @@ describe('Present screen', () => {
     act(() => socket.emit(mockApi.publicState('s4')));
     expect(screen.getByTestId('present-player-count')).toHaveTextContent('1 players in');
     expect(screen.getByTestId('present-player-count')).not.toHaveClass('lobby-count-bounce');
+  });
+
+  it('unlocks sound from a click, plays a soft pop only for live joins, and mutes and resumes', async () => {
+    stubAudioContext();
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 's-sound',
+          experience_title: 'Sound Lobby',
+          status: 'lobby',
+          join_code: 'SOUND1',
+          revision: 0,
+          blocks: [
+            {
+              id: 'b1',
+              type: 'welcome',
+              position: 0,
+              config: { title: 'Welcome', body: 'Hello' },
+            },
+          ],
+        },
+      ],
+    });
+    mockApi.addParticipant('s-sound', { display_name: 'Ada' });
+    mockApi.addParticipant('s-sound', { display_name: 'Bo' });
+    installGlobals(mockApi);
+    renderApp(['/sessions/s-sound/present']);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('present-join-code')).toHaveTextContent('SOUND1'),
+    );
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    expect(screen.getByRole('button', { name: 'Sound on' })).toBeInTheDocument();
+    const context = enableSound();
+    expect(context.state).toBe('running');
+    expect(context.oscillators).toHaveLength(0);
+
+    act(() => socket.open());
+    // First snapshot after a fresh load carries existing players but is not live: no pop.
+    act(() => socket.emit(mockApi.publicState('s-sound')));
+    expect(screen.getByTestId('present-player-count')).toHaveTextContent('2 players in');
+    expect(context.oscillators).toHaveLength(0);
+
+    const session = mockApi.sessions[0];
+    mockApi.addParticipant('s-sound', { display_name: 'Cy' });
+    session.revision = 1;
+    act(() => socket.emit(mockApi.publicState('s-sound')));
+    expect(context.oscillators).toHaveLength(1);
+    expect(context.oscillators[0].frequency.events[0]).toMatchObject({ kind: 'set', value: 420 });
+    act(() => socket.emit(mockApi.publicState('s-sound')));
+    expect(context.oscillators).toHaveLength(1);
+
+    // Mute suspends the context and silences further live cues.
+    fireEvent.click(screen.getByRole('button', { name: 'Mute' }));
+    expect(screen.getByRole('button', { name: 'Sound on' })).toBeInTheDocument();
+    expect(context.state).toBe('suspended');
+    mockApi.addParticipant('s-sound', { display_name: 'Di' });
+    session.revision = 2;
+    act(() => socket.emit(mockApi.publicState('s-sound')));
+    expect(screen.getByTestId('present-player-count')).toHaveTextContent('4 players in');
+    expect(context.oscillators).toHaveLength(1);
+
+    // Turning sound back on resumes the context; later live joins pop again.
+    fireEvent.click(screen.getByRole('button', { name: 'Sound on' }));
+    expect(screen.getByRole('button', { name: 'Mute' })).toBeInTheDocument();
+    expect(context.state).toBe('running');
+    mockApi.addParticipant('s-sound', { display_name: 'Ed' });
+    session.revision = 3;
+    act(() => socket.emit(mockApi.publicState('s-sound')));
+    expect(context.oscillators).toHaveLength(2);
+
+    // Reconnect catch-up is not live, so jumped joins do not replay.
+    vi.useFakeTimers();
+    act(() => socket.serverClose());
+    act(() => vi.advanceTimersByTime(500));
+    const reconnected = MockWebSocket.latest();
+    act(() => reconnected.open());
+    mockApi.addParticipant('s-sound', { display_name: 'Fay' });
+    mockApi.addParticipant('s-sound', { display_name: 'Gus' });
+    session.revision = 4;
+    act(() => reconnected.emit(mockApi.publicState('s-sound')));
+    vi.useRealTimers();
+    expect(screen.getByTestId('present-player-count')).toHaveTextContent('7 players in');
+    expect(context.oscillators).toHaveLength(2);
+
+    mockApi.addParticipant('s-sound', { display_name: 'Hal' });
+    session.revision = 5;
+    act(() => reconnected.emit(mockApi.publicState('s-sound')));
+    expect(context.oscillators).toHaveLength(3);
+  });
+
+  it('beeps on each get-ready second and the last five seconds without repeating paused seconds', async () => {
+    stubAudioContext();
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 's-beeps',
+          experience_title: 'Beep Battle',
+          status: 'live',
+          join_code: 'BEEP23',
+          revision: 1,
+          current_block_id: 'battle-1',
+          blocks: [
+            {
+              id: 'battle-1',
+              type: 'emoji_battle',
+              position: 0,
+              state: 'open',
+              config: { title: 'Beeps', emojis: ['🐸', '🐙'] },
+              battle: {
+                phase: 'open',
+                remaining_ms: null,
+                totals: [0, 0],
+                participant_counts: [0, 0],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/s-beeps/present']);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('present-join-code')).toHaveTextContent('BEEP23'),
+    );
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s-beeps')));
+    const context = enableSound();
+    expect(context.oscillators).toHaveLength(0);
+
+    const session = mockApi.sessions[0];
+    const battle = session.battles['battle-1'];
+    vi.useFakeTimers();
+    session.blocks[0].state = 'ready';
+    battle.phase = 'ready';
+    battle.remaining_ms = 3000;
+    session.revision = 2;
+    act(() => socket.emit(mockApi.publicState('s-beeps')));
+    expect(screen.getByTestId('present-battle-countdown')).toHaveTextContent('3');
+    expect(context.oscillators).toHaveLength(1);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByTestId('present-battle-countdown')).toHaveTextContent('2');
+    expect(context.oscillators).toHaveLength(2);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByTestId('present-battle-countdown')).toHaveTextContent('1');
+    expect(context.oscillators).toHaveLength(3);
+
+    session.blocks[0].state = 'active';
+    battle.phase = 'active';
+    battle.remaining_ms = 6000;
+    session.revision = 3;
+    act(() => socket.emit(mockApi.publicState('s-beeps')));
+    expect(screen.getByTestId('present-battle-time-left')).toHaveTextContent('6');
+    expect(context.oscillators).toHaveLength(3);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByTestId('present-battle-time-left')).toHaveTextContent('5');
+    expect(context.oscillators).toHaveLength(4);
+
+    // A fresh snapshot in the same second keeps the beep single.
+    battle.totals = [1, 0];
+    battle.remaining_ms = 5000;
+    session.revision = 4;
+    act(() => socket.emit(mockApi.publicState('s-beeps')));
+    expect(screen.getByTestId('present-battle-time-left')).toHaveTextContent('5');
+    expect(context.oscillators).toHaveLength(4);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByTestId('present-battle-time-left')).toHaveTextContent('4');
+    expect(context.oscillators).toHaveLength(5);
+
+    // Pausing freezes the clock silently; resuming the same second stays silent.
+    session.status = 'paused';
+    battle.remaining_ms = 4000;
+    session.revision = 5;
+    act(() => socket.emit(mockApi.publicState('s-beeps')));
+    expect(context.oscillators).toHaveLength(5);
+    act(() => vi.advanceTimersByTime(2000));
+    expect(screen.getByTestId('present-battle-time-left')).toHaveTextContent('4');
+    expect(context.oscillators).toHaveLength(5);
+
+    session.status = 'live';
+    battle.remaining_ms = 4000;
+    session.revision = 6;
+    act(() => socket.emit(mockApi.publicState('s-beeps')));
+    expect(context.oscillators).toHaveLength(5);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(screen.getByTestId('present-battle-time-left')).toHaveTextContent('3');
+    expect(context.oscillators).toHaveLength(6);
+    vi.useRealTimers();
+  });
+
+  it('plays a battle winner fanfare once for the live win and not on duplicates or revisits', async () => {
+    stubAudioContext();
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 's-win',
+          experience_title: 'Winner Sounds',
+          status: 'live',
+          join_code: 'WINSND',
+          revision: 1,
+          current_block_id: 'battle-1',
+          blocks: [
+            {
+              id: 'battle-1',
+              type: 'emoji_battle',
+              position: 0,
+              state: 'open',
+              config: { title: 'Frogs vs Octopuses', emojis: ['🐸', '🐙'] },
+              battle: {
+                phase: 'open',
+                remaining_ms: null,
+                totals: [0, 0],
+                participant_counts: [0, 0],
+              },
+            },
+            {
+              id: 'content-1',
+              type: 'content',
+              position: 1,
+              config: { title: 'Thanks', body: 'See you', image_url: null },
+            },
+          ],
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/s-win/present']);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('present-join-code')).toHaveTextContent('WINSND'),
+    );
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s-win')));
+    const context = enableSound();
+    expect(context.oscillators).toHaveLength(0);
+
+    const session = mockApi.sessions[0];
+    const battle = session.battles['battle-1'];
+    session.blocks[0].state = 'finalized';
+    battle.phase = 'finalized';
+    battle.remaining_ms = 0;
+    battle.totals = [12, 7];
+    battle.participant_counts = [3, 2];
+    battle.winner_side = 0;
+    session.revision = 2;
+    act(() => socket.emit(mockApi.publicState('s-win')));
+    expect(screen.getByTestId('present-battle-winner')).toHaveTextContent('🐸 wins!');
+    expect(context.oscillators).toHaveLength(4);
+    expect(context.oscillators.map((oscillator) => oscillator.frequency.events[0].value)).toEqual([
+      523.25, 659.25, 783.99, 1046.5,
+    ]);
+
+    act(() => socket.emit(mockApi.publicState('s-win')));
+    expect(context.oscillators).toHaveLength(4);
+
+    session.current_block_id = 'content-1';
+    session.revision = 3;
+    act(() => socket.emit(mockApi.publicState('s-win')));
+    expect(screen.getByRole('heading', { level: 2, name: 'Thanks' })).toBeInTheDocument();
+    session.current_block_id = 'battle-1';
+    session.revision = 4;
+    act(() => socket.emit(mockApi.publicState('s-win')));
+    expect(screen.getByTestId('present-battle-winner')).toHaveTextContent('🐸 wins!');
+    expect(context.oscillators).toHaveLength(4);
+  });
+
+  it('does not play a battle fanfare for ties, restored winners or reconnect catch-up', async () => {
+    stubAudioContext();
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 's-tie-sound',
+          experience_title: 'Quiet Tie',
+          status: 'live',
+          join_code: 'TIESND',
+          revision: 1,
+          current_block_id: 'battle-1',
+          blocks: [
+            {
+              id: 'battle-1',
+              type: 'emoji_battle',
+              position: 0,
+              state: 'open',
+              config: { title: 'Stars vs Moons', emojis: ['⭐', '🌙'] },
+              battle: {
+                phase: 'open',
+                remaining_ms: null,
+                totals: [0, 0],
+                participant_counts: [0, 0],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/s-tie-sound/present']);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('present-join-code')).toHaveTextContent('TIESND'),
+    );
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s-tie-sound')));
+    const context = enableSound();
+
+    const session = mockApi.sessions[0];
+    const battle = session.battles['battle-1'];
+    vi.useFakeTimers();
+    act(() => socket.serverClose());
+    act(() => vi.advanceTimersByTime(500));
+    const reconnected = MockWebSocket.latest();
+    act(() => reconnected.open());
+
+    // A tie finalized while offline restores as a tie with no fanfare.
+    session.blocks[0].state = 'finalized';
+    battle.phase = 'finalized';
+    battle.remaining_ms = 0;
+    battle.totals = [5, 5];
+    battle.participant_counts = [2, 2];
+    battle.winner_side = null;
+    session.revision = 2;
+    act(() => reconnected.emit(mockApi.publicState('s-tie-sound')));
+    vi.useRealTimers();
+    expect(screen.getByTestId('present-battle-winner')).toHaveTextContent("It's a tie!");
+    expect(context.oscillators).toHaveLength(0);
+
+    // Even a later live snapshot of the same finalized battle is a no-op.
+    act(() => reconnected.emit(mockApi.publicState('s-tie-sound')));
+    expect(context.oscillators).toHaveLength(0);
+  });
+
+  it('plays poll reveal fanfare after the countdown, once per live reveal', async () => {
+    stubAudioContext();
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 's-poll-sound',
+          experience_title: 'Poll Sounds',
+          status: 'live',
+          join_code: 'POLLS1',
+          revision: 1,
+          current_block_id: 'poll-1',
+          blocks: [
+            {
+              id: 'poll-1',
+              type: 'poll',
+              position: 0,
+              config: { question: 'Pick a winner?', options: ['Alpha', 'Beta'] },
+            },
+            {
+              id: 'content-1',
+              type: 'content',
+              position: 1,
+              config: { title: 'Done', body: 'Bye', image_url: null },
+            },
+          ],
+          poll_tallies: { 'poll-1': { Alpha: 2, Beta: 1 } },
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/s-poll-sound/present']);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('present-join-code')).toHaveTextContent('POLLS1'),
+    );
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s-poll-sound')));
+    const context = enableSound();
+    expect(context.oscillators).toHaveLength(0);
+
+    const session = mockApi.sessions[0];
+    vi.useFakeTimers();
+    session.blocks[0].state = 'revealed';
+    session.revision = 2;
+    act(() => socket.emit(mockApi.publicState('s-poll-sound')));
+    expect(screen.getByTestId('reveal-countdown-number')).toHaveTextContent('3');
+    expect(context.oscillators).toHaveLength(0);
+    act(() => vi.advanceTimersByTime(REVEAL_COUNTDOWN_STEP_MS));
+    expect(screen.getByTestId('reveal-countdown-number')).toHaveTextContent('2');
+    expect(context.oscillators).toHaveLength(0);
+    act(() => vi.advanceTimersByTime(REVEAL_COUNTDOWN_STEP_MS));
+    expect(screen.getByTestId('reveal-countdown-number')).toHaveTextContent('1');
+    expect(context.oscillators).toHaveLength(0);
+    act(() => vi.advanceTimersByTime(REVEAL_COUNTDOWN_STEP_MS));
+    expect(screen.getByTestId('poll-results')).toBeInTheDocument();
+    expect(context.oscillators).toHaveLength(4);
+
+    // Duplicate live reveal snapshot and returning to the poll later do not replay.
+    act(() => socket.emit(mockApi.publicState('s-poll-sound')));
+    expect(context.oscillators).toHaveLength(4);
+    session.current_block_id = 'content-1';
+    session.blocks[1].state = 'open';
+    session.revision = 3;
+    act(() => socket.emit(mockApi.publicState('s-poll-sound')));
+    expect(screen.getByRole('heading', { level: 2, name: 'Done' })).toBeInTheDocument();
+    session.current_block_id = 'poll-1';
+    session.revision = 4;
+    act(() => socket.emit(mockApi.publicState('s-poll-sound')));
+    expect(screen.getByTestId('poll-results')).toBeInTheDocument();
+    expect(context.oscillators).toHaveLength(4);
+    vi.useRealTimers();
+  });
+
+  it('does not play poll fanfare for reconnect catch-up or an already-revealed restore', async () => {
+    stubAudioContext();
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 's-poll-restore',
+          experience_title: 'Quiet Poll',
+          status: 'live',
+          join_code: 'POLLR1',
+          revision: 1,
+          current_block_id: 'poll-1',
+          blocks: [
+            {
+              id: 'poll-1',
+              type: 'poll',
+              position: 0,
+              config: { question: 'Pick a winner?', options: ['Alpha', 'Beta'] },
+            },
+          ],
+          poll_tallies: { 'poll-1': { Alpha: 2, Beta: 1 } },
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/s-poll-restore/present']);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('present-join-code')).toHaveTextContent('POLLR1'),
+    );
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s-poll-restore')));
+    const context = enableSound();
+
+    vi.useFakeTimers();
+    act(() => socket.serverClose());
+    act(() => vi.advanceTimersByTime(500));
+    const reconnected = MockWebSocket.latest();
+    act(() => reconnected.open());
+    const session = mockApi.sessions[0];
+    session.blocks[0].state = 'revealed';
+    session.revision = 2;
+    act(() => reconnected.emit(mockApi.publicState('s-poll-restore')));
+    vi.useRealTimers();
+
+    expect(screen.getByTestId('poll-results')).toBeInTheDocument();
+    expect(screen.queryByTestId('reveal-countdown')).not.toBeInTheDocument();
+    expect(context.oscillators).toHaveLength(0);
+
+    act(() => reconnected.emit(mockApi.publicState('s-poll-restore')));
+    expect(context.oscillators).toHaveLength(0);
+  });
+
+  it('plays poll fanfare immediately under reduced motion and never repeats a live duplicate', async () => {
+    stubReducedMotion(true);
+    stubAudioContext();
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 's-poll-rm',
+          experience_title: 'Calm Poll',
+          status: 'live',
+          join_code: 'POLLRM',
+          revision: 1,
+          current_block_id: 'poll-1',
+          blocks: [
+            {
+              id: 'poll-1',
+              type: 'poll',
+              position: 0,
+              config: { question: 'Pick a winner?', options: ['Alpha', 'Beta'] },
+            },
+          ],
+          poll_tallies: { 'poll-1': { Alpha: 2, Beta: 1 } },
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/s-poll-rm/present']);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('present-join-code')).toHaveTextContent('POLLRM'),
+    );
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s-poll-rm')));
+    const context = enableSound();
+
+    const session = mockApi.sessions[0];
+    session.blocks[0].state = 'revealed';
+    session.revision = 2;
+    act(() => socket.emit(mockApi.publicState('s-poll-rm')));
+    expect(screen.queryByTestId('reveal-countdown')).not.toBeInTheDocument();
+    expect(screen.getByTestId('poll-results')).toBeInTheDocument();
+    expect(context.oscillators).toHaveLength(4);
+
+    // A later live duplicate does not replay the fanfare.
+    act(() => socket.emit(mockApi.publicState('s-poll-rm')));
+    expect(context.oscillators).toHaveLength(4);
+  });
+
+  it('does not play the battle winner fanfare when a refresh restores a finalized result', async () => {
+    stubAudioContext();
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 's-win-restore',
+          experience_title: 'Restored Winner',
+          status: 'live',
+          join_code: 'WINRST',
+          revision: 2,
+          current_block_id: 'battle-1',
+          blocks: [
+            {
+              id: 'battle-1',
+              type: 'emoji_battle',
+              position: 0,
+              state: 'finalized',
+              config: { title: 'Frogs vs Octopuses', emojis: ['🐸', '🐙'] },
+              battle: {
+                phase: 'finalized',
+                remaining_ms: 0,
+                totals: [12, 7],
+                participant_counts: [3, 2],
+                winner_side: 0,
+              },
+            },
+          ],
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/s-win-restore/present']);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('present-join-code')).toHaveTextContent('WINRST'),
+    );
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    const context = enableSound();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s-win-restore')));
+    expect(screen.getByTestId('present-battle-winner')).toHaveTextContent('🐸 wins!');
+    expect(context.oscillators).toHaveLength(0);
+
+    act(() => socket.emit(mockApi.publicState('s-win-restore')));
+    expect(context.oscillators).toHaveLength(0);
+  });
+
+  it('does not play poll fanfare when a refresh restores already-revealed results', async () => {
+    stubAudioContext();
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 's-poll-restore-initial',
+          experience_title: 'Restored Poll',
+          status: 'live',
+          join_code: 'POLLRS',
+          revision: 4,
+          current_block_id: 'poll-1',
+          blocks: [
+            {
+              id: 'poll-1',
+              type: 'poll',
+              position: 0,
+              state: 'revealed',
+              config: { question: 'Pick a winner?', options: ['Alpha', 'Beta'] },
+            },
+          ],
+          poll_tallies: { 'poll-1': { Alpha: 3, Beta: 1 } },
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/s-poll-restore-initial/present']);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('present-join-code')).toHaveTextContent('POLLRS'),
+    );
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    const context = enableSound();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s-poll-restore-initial')));
+    expect(screen.getByTestId('poll-results')).toBeInTheDocument();
+    expect(screen.queryByTestId('reveal-countdown')).not.toBeInTheDocument();
+    expect(context.oscillators).toHaveLength(0);
   });
 
   it('shows a load error for unknown sessions', async () => {
