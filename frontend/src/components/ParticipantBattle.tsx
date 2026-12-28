@@ -15,6 +15,7 @@ import {
   type PublicBlock,
   type SessionStatus,
 } from '../lib/api';
+import { vibrateOnTap } from '../lib/haptics';
 import { usePrefersReducedMotion } from '../lib/usePrefersReducedMotion';
 
 const FLUSH_INTERVAL_MS = 500;
@@ -475,6 +476,7 @@ export function ParticipantBattle({
     if (!canTap || selectedSide === null) {
       return;
     }
+    vibrateOnTap();
     const next = Math.max(localTotalRef.current, serverTotalRef.current) + 1;
     localTotalRef.current = next;
     setOwnTotal(next);

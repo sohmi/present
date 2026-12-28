@@ -1200,6 +1200,7 @@ describe('participant emoji battle', () => {
   afterEach(() => {
     vi.useRealTimers();
     vi.unstubAllGlobals();
+    Reflect.deleteProperty(navigator, 'vibrate');
     clearCsrfTokenCache();
   });
 
@@ -1477,6 +1478,8 @@ describe('participant emoji battle', () => {
 
     const session = mockApi.sessions[0];
     const battle = session.battles['battle-1'];
+    const vibrate = vi.fn(() => true);
+    Object.defineProperty(navigator, 'vibrate', { configurable: true, value: vibrate });
     vi.useFakeTimers();
     session.blocks[0].state = 'active';
     battle.phase = 'active';
@@ -1494,6 +1497,7 @@ describe('participant emoji battle', () => {
     fireEvent.click(tap);
     expect(screen.getByTestId('battle-own-total')).toHaveTextContent('3');
     expect(screen.getAllByTestId('battle-floating-emoji')).toHaveLength(3);
+    expect(vibrate.mock.calls).toEqual([[10], [10], [10]]);
     expect(battleTotalRequests(mockApi)).toHaveLength(0);
 
     await act(async () => {
@@ -1509,6 +1513,7 @@ describe('participant emoji battle', () => {
     fireEvent.click(tap);
     fireEvent.click(tap);
     expect(screen.getByTestId('battle-own-total')).toHaveTextContent('5');
+    expect(vibrate).toHaveBeenCalledTimes(5);
     await act(async () => {
       await vi.advanceTimersByTimeAsync(500);
     });
@@ -1546,6 +1551,9 @@ describe('participant emoji battle', () => {
     expect(screen.getByTestId('battle-own-total')).toHaveTextContent('8');
     expect(screen.getByTestId('battle-phase')).toHaveTextContent("Time's up");
     expect(screen.getByTestId('battle-tap')).toBeDisabled();
+    expect(vibrate).toHaveBeenCalledTimes(8);
+    fireEvent.click(screen.getByTestId('battle-tap'));
+    expect(vibrate).toHaveBeenCalledTimes(8);
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(1000);
