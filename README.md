@@ -159,7 +159,7 @@ Set in root `.env` (see `.env.example`):
 
 `PUBLIC_APP_URL` and `ALLOWED_ORIGINS` serve different jobs: join links and QR codes are built from `PUBLIC_APP_URL`, while WebSocket handshakes are checked against the browser's real `Origin` using `ALLOWED_ORIGINS`. The backend is a single-process server (see [What M3 adds (retained)](#what-m3-adds-retained)).
 
-Join `POST /api/v1/join` is rate-limited in memory per process (fixed windows, reset on restart): 60 failed attempts per IP per minute (blocks further attempts, including with a correct code), 1,000 successful joins per IP per 10 minutes, and 1,000 successful joins per join code per 10 minutes. Hosting behind a reverse proxy must configure it to set/append `X-Forwarded-For` and list the proxy's IP/CIDR in `TRUSTED_PROXIES`; otherwise all clients share the proxy's IP bucket. The limiter is in-process, so multiple backend instances would need Redis (or another shared store) or separate per-instance limits.
+Join `POST /api/v1/join` is rate-limited in memory per process (fixed windows, reset on restart): 200 failed attempts per IP per minute (blocks further attempts, including with a correct code), 1,000 successful joins per IP per 10 minutes, and 1,000 successful joins per join code per 10 minutes. Hosting behind a reverse proxy must configure it to set/append `X-Forwarded-For` and list the proxy's IP/CIDR in `TRUSTED_PROXIES`; otherwise all clients share the proxy's IP bucket. The limiter is in-process, so multiple backend instances would need Redis (or another shared store) or separate per-instance limits.
 
 ---
 

@@ -24,7 +24,7 @@ from app.modules.sessions.schemas import JoinIn
 router = APIRouter(tags=["participants"])
 
 # PLAN.md §11 join limits: fixed windows, in memory, reset on restart.
-JOIN_FAILED_LIMIT_PER_IP = 60
+JOIN_FAILED_LIMIT_PER_IP = 200
 JOIN_FAILED_WINDOW_SECONDS = 60
 JOIN_SUCCESS_LIMIT_PER_IP = 1_000
 JOIN_SUCCESS_LIMIT_PER_CODE = 1_000

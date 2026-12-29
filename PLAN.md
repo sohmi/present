@@ -458,7 +458,7 @@ Simultaneous votes from different participants: serialized by the session lock, 
 - CSRF: double-submit cookie `iep_csrf` + required `X-CSRF-Token` header on all non-GET `/api` requests; SameSite=Lax as second layer. Same-origin only: Vite proxy in dev, FastAPI serves built SPA in prod, no CORS enabled.
 - WebSockets: authenticated from cookies on handshake; `Origin` header must match the explicit `ALLOWED_ORIGINS` list (e.g. `http://localhost:5173`, `http://<LAN-IP>:5173`) — arbitrary origins are rejected. Host endpoint verifies ownership; public endpoint accepts only the session's host or a participant of that session.
 - Server-side ownership scoping in every query; cross-tenant access returns 404.
-- Rate limits (in-memory fixed-window; reset on restart): login strict per IP + email (e.g. 10 / 5 min); failed join attempts per IP (e.g. 60 / min); successful joins generous per-IP ceiling (e.g. 1,000 / 10 min — a 500-person room behind one NAT fits) plus per-code ceiling; responses per participant (e.g. 30 / min), not per IP.
+- Rate limits (in-memory fixed-window; reset on restart): login strict per IP + email (e.g. 10 / 5 min); failed join attempts per IP (200 / min); successful joins generous per-IP ceiling (e.g. 1,000 / 10 min — a 500-person room behind one NAT fits) plus per-code ceiling; responses per participant (e.g. 30 / min), not per IP.
 - Answer validation and block config validation on the server; request body size limits; display-name sanitisation (trim, 1–30 chars, strip control chars, reject duplicates per session).
 - Secrets in `.env` (gitignored), `.env.example` committed. Basic CSP header on the SPA response.
 

@@ -152,8 +152,9 @@ async def test_correct_code_cannot_bypass_failed_join_block(
     wrong_code = _wrong_code(code)
     phone = await client_factory()
     headers = await csrf_headers(phone)
+    assert participants_routes.JOIN_FAILED_LIMIT_PER_IP == 200
 
-    for index in range(59):
+    for index in range(199):
         response = await phone.post(
             "/api/v1/join",
             json={"code": wrong_code, "display_name": f"Guess {index}"},
@@ -172,7 +173,7 @@ async def test_correct_code_cannot_bypass_failed_join_block(
 
     last_failure = await phone.post(
         "/api/v1/join",
-        json={"code": wrong_code, "display_name": "Guess 59"},
+        json={"code": wrong_code, "display_name": "Guess 199"},
         headers=headers,
     )
     assert_error(last_failure, 404, "not_found")
@@ -187,7 +188,7 @@ async def test_correct_code_cannot_bypass_failed_join_block(
 
     blocked_guess = await phone.post(
         "/api/v1/join",
-        json={"code": wrong_code, "display_name": "Guess 60"},
+        json={"code": wrong_code, "display_name": "Guess 200"},
         headers=headers,
     )
     assert_error(blocked_guess, 429, "rate_limited")
@@ -213,7 +214,7 @@ async def test_x_forwarded_for_is_ignored_without_trusted_proxy(
     phone = await client_factory()
     csrf = await csrf_headers(phone)
 
-    for index in range(60):
+    for index in range(200):
         response = await phone.post(
             "/api/v1/join",
             json={"code": wrong_code, "display_name": "Ada"},
@@ -246,7 +247,7 @@ async def test_trusted_proxy_uses_rightmost_untrusted_forwarded_hop(
     csrf = await csrf_headers(phone)
     real_ip = "198.51.100.7"
 
-    for index in range(60):
+    for index in range(200):
         response = await phone.post(
             "/api/v1/join",
             json={"code": wrong_code, "display_name": "Ada"},
