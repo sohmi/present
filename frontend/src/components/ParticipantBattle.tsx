@@ -1,3 +1,5 @@
+import '@fontsource/bungee';
+
 import {
   useCallback,
   useEffect,
@@ -19,13 +21,20 @@ import { vibrateOnTap } from '../lib/haptics';
 import { usePrefersReducedMotion } from '../lib/usePrefersReducedMotion';
 
 const FLUSH_INTERVAL_MS = 500;
-const FLOAT_LIFETIME_MS = 950;
-const MAX_FLOATING_EMOJIS = 12;
+const PLUS_POOL_SIZE = 12;
+const SUPER_PER_TAP = 3.4;
+const SUPER_BONUS = 10;
+const SUPER_FLASH_MS = 700;
 
 const SIDE_COLORS = ['#FFD23F', '#FF5C8A'] as const;
 
 const BATTLE_CSS = `
-.battle-tap-button {
+.battle-display {
+  font-family: 'Bungee', 'Arial Black', system-ui, sans-serif;
+  letter-spacing: 0.02em;
+}
+
+.battle-tap-pad {
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
@@ -33,31 +42,112 @@ const BATTLE_CSS = `
   -webkit-tap-highlight-color: transparent;
 }
 
-.battle-float-emoji {
-  position: absolute;
-  bottom: 10%;
+.battle-super-button,
+.battle-plus,
+.battle-super-flash {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.battle-plus-layer {
   pointer-events: none;
+}
+
+.battle-plus {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+  color: #FFFFFF;
+  text-shadow: 0 3px 0 #15102B;
   will-change: transform, opacity;
 }
 
 @media (prefers-reduced-motion: no-preference) {
-  @keyframes battle-float-up {
+  .battle-tap-pad {
+    transition: transform 75ms ease-out;
+  }
+
+  .battle-tap-pad:active {
+    transform: scale(0.96);
+  }
+
+  @keyframes battle-plus-a {
     0% {
-      opacity: 0;
-      transform: translate3d(0, 0, 0) scale(0.75) rotate(0deg);
-    }
-    15% {
       opacity: 1;
+      transform: translate3d(0, 0, 0) scale(0.85);
     }
     100% {
       opacity: 0;
-      transform: translate3d(var(--battle-drift, 0px), -75vh, 0) scale(1.35)
-        rotate(var(--battle-rotate, 0deg));
+      transform: translate3d(0, -80px, 0) scale(1.4);
     }
   }
 
-  .battle-float-emoji {
-    animation: battle-float-up 900ms var(--ease-out-soft) both;
+  @keyframes battle-plus-b {
+    0% {
+      opacity: 1;
+      transform: translate3d(0, 0, 0) scale(0.85);
+    }
+    100% {
+      opacity: 0;
+      transform: translate3d(0, -80px, 0) scale(1.4);
+    }
+  }
+
+  .battle-plus-a {
+    animation: battle-plus-a 550ms ease-out both;
+  }
+
+  .battle-plus-b {
+    animation: battle-plus-b 550ms ease-out both;
+  }
+
+  @keyframes battle-super-pulse {
+    50% {
+      transform: scale(1.05);
+    }
+  }
+
+  .battle-super-ready {
+    animation: battle-super-pulse 400ms ease-in-out infinite;
+  }
+
+  @keyframes battle-super-flash-a {
+    0% {
+      opacity: 0;
+      transform: scale(0.6);
+    }
+    25% {
+      opacity: 1;
+      transform: scale(1.08);
+    }
+    100% {
+      opacity: 0;
+      transform: scale(1.25);
+    }
+  }
+
+  @keyframes battle-super-flash-b {
+    0% {
+      opacity: 0;
+      transform: scale(0.6);
+    }
+    25% {
+      opacity: 1;
+      transform: scale(1.08);
+    }
+    100% {
+      opacity: 0;
+      transform: scale(1.25);
+    }
+  }
+
+  .battle-super-flash-a {
+    animation: battle-super-flash-a 650ms ease-out both;
+  }
+
+  .battle-super-flash-b {
+    animation: battle-super-flash-b 650ms ease-out both;
   }
 }
 `;
@@ -69,12 +159,14 @@ interface ParticipantBattleProps {
   onStateError: () => void;
 }
 
-interface FloatingEmoji {
-  id: number;
-  emoji: string;
+interface PlusSlot {
+  anim: 'a' | 'b' | null;
   left: number;
-  drift: number;
-  rotate: number;
+  top: number;
+}
+
+function createPlusPool(): PlusSlot[] {
+  return Array.from({ length: PLUS_POOL_SIZE }, () => ({ anim: null, left: 0, top: 0 }));
 }
 
 interface FlushOptions {
@@ -165,65 +257,6 @@ function BattleClock({
   );
 }
 
-function ScoreBoard({
-  emojis,
-  totals,
-  counts,
-  selectedSide,
-}: {
-  emojis: [string, string];
-  totals: [number, number];
-  counts: [number, number];
-  selectedSide: 0 | 1 | null;
-}) {
-  return (
-    <div aria-label="Battle scores" className="mt-4 grid grid-cols-2 gap-3">
-      {[0, 1].map((rawSide) => {
-        const side = rawSide as 0 | 1;
-        const color = SIDE_COLORS[side];
-        const mine = selectedSide === side;
-        const count = counts[side];
-        return (
-          <div
-            key={side}
-            data-testid={`battle-score-${side}`}
-            className={`rounded-card border-2 px-3 py-3 text-center ${
-              mine ? 'ring-2 ring-white/80' : ''
-            }`}
-            style={{
-              borderColor: color,
-              backgroundColor: mine ? color : 'rgba(255, 255, 255, 0.06)',
-              color: mine ? '#15102B' : '#FFFFFF',
-            }}
-          >
-            <span aria-hidden="true" className="block text-3xl leading-none sm:text-4xl">
-              {emojis[side]}
-            </span>
-            <span
-              className="mt-1 block text-[10px] font-extrabold uppercase tracking-[0.18em]"
-              style={{ color: mine ? '#15102B' : color }}
-            >
-              Side {side === 0 ? 'A' : 'B'}
-            </span>
-            <span
-              data-testid={`battle-score-value-${side}`}
-              className="mt-0.5 block font-display text-4xl font-black leading-none"
-            >
-              {totals[side]}
-            </span>
-            <span
-              className="block text-xs font-semibold"
-              style={{ color: mine ? '#15102B' : 'rgba(255, 255, 255, 0.72)' }}
-            >
-              {count} {count === 1 ? 'player' : 'players'}
-            </span>
-          </div>
-        );
-      })}
-    </div>
-  );
-}
-
 /**
  * Mobile emoji battle stage. Side choice locks immediately; once active, taps
  * update the local count instantly while running totals are batched into one
@@ -243,10 +276,6 @@ export function ParticipantBattle({
   ];
   const title = (block.title ?? block.config.title ?? '').trim() || 'Emoji battle';
   const totals: [number, number] = [block.totals?.[0] ?? 0, block.totals?.[1] ?? 0];
-  const counts: [number, number] = [
-    block.participant_counts?.[0] ?? 0,
-    block.participant_counts?.[1] ?? 0,
-  ];
   const serverRemaining = block.remaining_ms ?? null;
   const timingKey = `${block.id}:${phase}:${serverRemaining ?? 'none'}`;
 
@@ -270,9 +299,11 @@ export function ParticipantBattle({
   const [endedTimingKey, setEndedTimingKey] = useState<string | null>(null);
   const isTimeUp = endedTimingKey === timingKey;
 
-  const [floating, setFloating] = useState<FloatingEmoji[]>([]);
-  const floatingIdRef = useRef(0);
-  const floatingTimersRef = useRef<number[]>([]);
+  const [plusSlots, setPlusSlots] = useState<PlusSlot[]>(createPlusPool);
+  const tapSeqRef = useRef(0);
+  const [superMeter, setSuperMeter] = useState(0);
+  const [superFlash, setSuperFlash] = useState<'a' | 'b' | null>(null);
+  const superFlashTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -295,10 +326,10 @@ export function ParticipantBattle({
 
   useEffect(
     () => () => {
-      for (const timer of floatingTimersRef.current) {
-        window.clearTimeout(timer);
+      if (superFlashTimerRef.current !== null) {
+        window.clearTimeout(superFlashTimerRef.current);
+        superFlashTimerRef.current = null;
       }
-      floatingTimersRef.current = [];
     },
     [],
   );
@@ -451,25 +482,20 @@ export function ParticipantBattle({
   const canTap =
     phase === 'active' && sessionStatus === 'live' && selectedSide !== null && !isTimeUp;
 
-  const spawnFloatingEmoji = (emoji: string) => {
+  const spawnPlus = () => {
     if (reducedMotion) {
       return;
     }
-    const id = floatingIdRef.current;
-    floatingIdRef.current += 1;
-    const burst: FloatingEmoji = {
-      id,
-      emoji,
-      left: 14 + Math.random() * 72,
-      drift: Math.round(Math.random() * 80 - 40),
-      rotate: Math.round(Math.random() * 80 - 40),
-    };
-    setFloating((previous) => [...previous.slice(-(MAX_FLOATING_EMOJIS - 1)), burst]);
-    const timer = window.setTimeout(() => {
-      setFloating((previous) => previous.filter((item) => item.id !== id));
-      floatingTimersRef.current = floatingTimersRef.current.filter((item) => item !== timer);
-    }, FLOAT_LIFETIME_MS);
-    floatingTimersRef.current.push(timer);
+    const seq = tapSeqRef.current;
+    tapSeqRef.current += 1;
+    const slotIndex = seq % PLUS_POOL_SIZE;
+    const left = 16 + ((seq * 79) % 68);
+    const top = 55 + ((seq * 113) % 35);
+    setPlusSlots((previous) =>
+      previous.map((slot, index) =>
+        index === slotIndex ? { anim: slot.anim === 'a' ? 'b' : 'a', left, top } : slot,
+      ),
+    );
   };
 
   const handleTap = () => {
@@ -480,7 +506,33 @@ export function ParticipantBattle({
     const next = Math.max(localTotalRef.current, serverTotalRef.current) + 1;
     localTotalRef.current = next;
     setOwnTotal(next);
-    spawnFloatingEmoji(emojis[selectedSide]);
+    setSuperMeter((previous) => Math.min(100, previous + SUPER_PER_TAP));
+    spawnPlus();
+  };
+
+  const superReady = superMeter >= 100 - 1e-9;
+  const superPercent = Math.min(100, Math.round(superMeter));
+  const canUseSuper = canTap && superReady;
+
+  const handleSuper = () => {
+    if (!canUseSuper) {
+      return;
+    }
+    vibrateOnTap();
+    const next = Math.max(localTotalRef.current, serverTotalRef.current) + SUPER_BONUS;
+    localTotalRef.current = next;
+    setOwnTotal(next);
+    setSuperMeter(0);
+    setSuperFlash((previous) => (previous === 'a' ? 'b' : 'a'));
+    if (superFlashTimerRef.current !== null) {
+      window.clearTimeout(superFlashTimerRef.current);
+    }
+    superFlashTimerRef.current = window.setTimeout(() => {
+      superFlashTimerRef.current = null;
+      if (mountedRef.current) {
+        setSuperFlash(null);
+      }
+    }, SUPER_FLASH_MS);
   };
 
   const sideColor = selectedSide === null ? SIDE_COLORS[0] : SIDE_COLORS[selectedSide];
@@ -583,14 +635,13 @@ export function ParticipantBattle({
           {sideError}
         </p>
       ) : null}
-      <ScoreBoard emojis={emojis} totals={totals} counts={counts} selectedSide={selectedSide} />
     </section>
   );
 
   const renderReady = () => (
     <section
       data-testid="battle-ready"
-      className="relative z-10 flex flex-1 flex-col items-center justify-center py-4 text-center"
+      className="relative z-10 flex flex-1 flex-col items-center justify-center gap-3 py-3 text-center"
     >
       <p
         data-testid="battle-phase"
@@ -598,155 +649,204 @@ export function ParticipantBattle({
       >
         Get ready
       </p>
-      <BattleClock
-        key={timingKey}
-        remainingMs={serverRemaining ?? 0}
-        running={sessionStatus === 'live'}
-        testId="battle-countdown-number"
-        className="mt-2 block font-display text-[9rem] font-black leading-none text-[#FFD23F] sm:text-[11rem]"
-      />
-      <p className="-mt-1 text-sm font-extrabold uppercase tracking-[0.2em] text-white/75">
-        seconds
-      </p>
+      <div className="flex w-full flex-1 flex-col items-center justify-center rounded-[2rem] border-4 border-white/25 bg-white/[0.06] px-6 py-6">
+        {selectedSide !== null ? (
+          <span aria-hidden="true" className="text-8xl leading-none sm:text-9xl">
+            {sideEmoji}
+          </span>
+        ) : null}
+        <p className="battle-display mt-3 text-5xl font-black leading-none text-white sm:text-6xl">
+          READY...
+        </p>
+        <BattleClock
+          key={timingKey}
+          remainingMs={serverRemaining ?? 0}
+          running={sessionStatus === 'live'}
+          testId="battle-countdown-number"
+          className="mt-2 block font-display text-[6.5rem] font-black leading-none text-[#FFD23F] sm:text-[8rem]"
+        />
+        <p className="-mt-1 text-sm font-extrabold uppercase tracking-[0.2em] text-white/75">
+          seconds
+        </p>
+      </div>
       {selectedSide !== null ? (
         <p
           data-testid="battle-locked-side"
-          className="mt-3 rounded-pill px-4 py-1.5 text-sm font-extrabold"
+          className="rounded-pill px-4 py-1.5 text-sm font-extrabold"
           style={{ backgroundColor: sideColor, color: '#15102B' }}
         >
           {sideEmoji} Side {selectedSide === 0 ? 'A' : 'B'} locked in
         </p>
       ) : (
-        <p className="mt-3 rounded-pill bg-white/10 px-4 py-1.5 text-sm font-semibold text-white/80">
+        <p className="rounded-pill bg-white/10 px-4 py-1.5 text-sm font-semibold text-white/80">
           No side picked — you&apos;ll watch this round
         </p>
       )}
-      <div className="w-full">
-        <ScoreBoard emojis={emojis} totals={totals} counts={counts} selectedSide={selectedSide} />
-      </div>
     </section>
   );
 
   const renderActive = () => {
     const timeIsUp = isTimeUp || phase === 'grace';
     const paused = sessionStatus === 'paused';
+    const padLabel = paused ? 'Paused' : timeIsUp ? 'TIME!' : 'TAP!';
     return (
-      <section data-testid="battle-active" className="relative z-10 flex flex-1 flex-col py-2">
-        <div className="flex items-center justify-between gap-3">
+      <section
+        data-testid="battle-active"
+        className="relative z-10 flex flex-1 flex-col gap-3 py-1 text-center"
+      >
+        <div className="flex items-center justify-between gap-2">
           <p
             data-testid="battle-phase"
-            className="text-sm font-extrabold uppercase tracking-[0.2em] text-[#D7A8FF]"
+            className="text-left text-sm font-extrabold uppercase tracking-[0.2em] text-[#D7A8FF]"
           >
             {paused ? 'Paused' : timeIsUp ? "Time's up" : 'Battle live'}
           </p>
-          {selectedSide !== null ? (
-            <span
-              className="rounded-pill px-3 py-1 text-xs font-extrabold"
-              style={{ backgroundColor: sideColor, color: '#15102B' }}
-            >
-              {sideEmoji} Side {selectedSide === 0 ? 'A' : 'B'}
-            </span>
-          ) : null}
-        </div>
-
-        <ScoreBoard emojis={emojis} totals={totals} counts={counts} selectedSide={selectedSide} />
-
-        {selectedSide === null ? (
-          <div
-            data-testid="battle-no-side"
-            className="mt-4 flex flex-1 flex-col items-center justify-center rounded-[1.75rem] border-2 border-white/15 bg-white/5 px-5 py-8 text-center"
-          >
-            <p className="font-display text-2xl font-extrabold">You&apos;re watching this one</p>
-            <p className="mt-2 text-sm leading-relaxed text-white/70">
-              You didn&apos;t pick a side before the battle started.
-            </p>
-          </div>
-        ) : canTap ? (
-          <button
-            type="button"
-            data-testid="battle-tap"
-            onClick={handleTap}
-            onContextMenu={(event) => event.preventDefault()}
-            className="battle-tap-button relative mt-4 flex min-h-[44vh] w-full flex-1 select-none touch-none flex-col items-center justify-center overflow-hidden rounded-[2rem] border-4 border-white/30 px-6 py-6 text-[#15102B] shadow-card motion-safe:transition-transform motion-safe:duration-75 motion-safe:active:scale-[0.98] motion-reduce:transition-none"
-            style={
-              {
-                backgroundColor: sideColor,
-                color: '#15102B',
-                touchAction: 'none',
-                userSelect: 'none',
-                WebkitUserSelect: 'none',
-                WebkitTouchCallout: 'none',
-              } as CSSProperties
-            }
-          >
-            <span className="text-xl font-extrabold uppercase tracking-[0.22em]">Tap!</span>
-            <span aria-hidden="true" className="mt-1 text-6xl leading-none">
-              {sideEmoji}
-            </span>
-            <span className="mt-2 font-display text-7xl font-black leading-none">
+          <div className="flex items-center gap-2">
+            {selectedSide !== null ? (
+              <span
+                className="rounded-pill px-2.5 py-1 text-xs font-extrabold"
+                style={{ backgroundColor: sideColor, color: '#15102B' }}
+              >
+                {sideEmoji} Side {selectedSide === 0 ? 'A' : 'B'}
+              </span>
+            ) : null}
+            <span className="rounded-pill border-2 border-white/25 bg-[#15102B]/80 px-3 py-1 font-display text-lg font-black text-white">
               <BattleClock
                 key={timingKey}
                 remainingMs={serverRemaining ?? 0}
                 running={sessionStatus === 'live'}
                 testId="battle-time-left"
               />
-            </span>
-            <span className="mt-1 text-xs font-extrabold uppercase tracking-[0.18em]">
-              seconds left
-            </span>
-            <span className="mt-2 flex items-center gap-2 text-base font-extrabold">
-              <span data-testid="battle-tap-score-0">
-                {emojis[0]} {totals[0]}
-              </span>
-              <span aria-hidden="true" className="opacity-60">
-                ·
-              </span>
-              <span data-testid="battle-tap-score-1">
-                {totals[1]} {emojis[1]}
+              <span className="ml-1 text-xs font-extrabold uppercase tracking-[0.14em] text-white/75">
+                s left
               </span>
             </span>
-            <span className="mt-3 rounded-pill bg-[#15102B] px-4 py-1.5 text-sm font-extrabold text-white">
-              Your taps: <span data-testid="battle-own-total">{displayedOwnTotal}</span>
-            </span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            data-testid="battle-tap"
-            disabled
-            onContextMenu={(event) => event.preventDefault()}
-            className="battle-tap-button mt-4 flex min-h-[44vh] w-full flex-1 select-none touch-none flex-col items-center justify-center rounded-[2rem] border-4 border-white/20 bg-white/10 px-6 py-6 text-white/75"
-            style={
-              {
-                touchAction: 'none',
-                userSelect: 'none',
-                WebkitUserSelect: 'none',
-                WebkitTouchCallout: 'none',
-              } as CSSProperties
-            }
+          </div>
+        </div>
+
+        {selectedSide === null ? (
+          <div
+            data-testid="battle-no-side"
+            className="flex flex-1 flex-col items-center justify-center rounded-[1.75rem] border-2 border-white/15 bg-white/5 px-5 py-8 text-center"
           >
-            <span className="text-2xl font-extrabold uppercase tracking-[0.2em]">
-              {paused ? 'Paused' : "Time's up!"}
-            </span>
-            <span aria-hidden="true" className="mt-2 text-5xl leading-none">
-              {sideEmoji}
-            </span>
-            {phase === 'grace' && serverRemaining !== null && !paused ? (
-              <span className="mt-2 text-sm font-bold">
-                Final second:{' '}
-                <BattleClock
-                  key={timingKey}
-                  remainingMs={serverRemaining}
-                  running={sessionStatus === 'live'}
-                  testId="battle-grace-time-left"
-                />
+            <p className="font-display text-2xl font-extrabold">You&apos;re watching this one</p>
+            <p className="mt-2 text-sm leading-relaxed text-white/70">
+              You didn&apos;t pick a side before the battle started.
+            </p>
+          </div>
+        ) : (
+          <>
+            <p className="battle-display text-2xl leading-none text-white sm:text-3xl">
+              YOU ARE {sideEmoji}
+            </p>
+            <button
+              type="button"
+              data-testid="battle-tap"
+              disabled={!canTap}
+              onClick={handleTap}
+              onContextMenu={(event) => event.preventDefault()}
+              className={`battle-tap-pad relative flex min-h-[40vh] w-full flex-1 select-none touch-none flex-col items-center justify-center overflow-hidden rounded-[2rem] border-[6px] px-5 py-5 shadow-card motion-safe:transition-transform motion-safe:duration-75 motion-safe:active:scale-[0.96] motion-reduce:transition-none ${
+                canTap ? 'border-white' : 'border-white/25'
+              }`}
+              style={
+                {
+                  backgroundColor: sideColor,
+                  color: '#15102B',
+                  opacity: canTap ? 1 : 0.72,
+                  touchAction: 'none',
+                  userSelect: 'none',
+                  WebkitUserSelect: 'none',
+                  WebkitTouchCallout: 'none',
+                } as CSSProperties
+              }
+            >
+              <span aria-hidden="true" className="text-[7.5rem] leading-none sm:text-[9rem]">
+                {sideEmoji}
               </span>
+              <span className="battle-display mt-2 block text-5xl font-black leading-none sm:text-6xl">
+                {padLabel}
+              </span>
+              {phase === 'grace' && serverRemaining !== null && !paused ? (
+                <span className="mt-2 text-sm font-bold">
+                  Final second:{' '}
+                  <BattleClock
+                    key={timingKey}
+                    remainingMs={serverRemaining}
+                    running={sessionStatus === 'live'}
+                    testId="battle-grace-time-left"
+                  />
+                </span>
+              ) : null}
+              {!reducedMotion ? (
+                <span
+                  aria-hidden="true"
+                  data-testid="battle-plus-layer"
+                  className="battle-plus-layer pointer-events-none absolute inset-0"
+                >
+                  {plusSlots.map((slot, index) => (
+                    <span
+                      key={index}
+                      data-testid="battle-plus"
+                      data-active={slot.anim !== null ? 'true' : 'false'}
+                      className={`battle-display battle-plus text-3xl ${
+                        slot.anim === 'a'
+                          ? 'battle-plus-a'
+                          : slot.anim === 'b'
+                            ? 'battle-plus-b'
+                            : ''
+                      }`}
+                      style={{
+                        left: `${slot.left}%`,
+                        top: `${slot.top}%`,
+                        color: selectedSide === 0 ? '#15102B' : '#FFFFFF',
+                      }}
+                    >
+                      +1
+                    </span>
+                  ))}
+                </span>
+              ) : null}
+            </button>
+            {canTap ? (
+              <button
+                type="button"
+                data-testid="battle-super"
+                data-ready={superReady ? 'true' : 'false'}
+                disabled={!canUseSuper}
+                onClick={handleSuper}
+                onContextMenu={(event) => event.preventDefault()}
+                className={`battle-super-button battle-display flex h-20 w-full shrink-0 items-center justify-center rounded-[1.4rem] border-[5px] px-4 text-xl leading-none disabled:cursor-default ${
+                  superReady && !reducedMotion ? 'battle-super-ready' : ''
+                }`}
+                style={{
+                  background: superReady
+                    ? '#FFD23F'
+                    : `linear-gradient(90deg, #8A6D00 0%, #8A6D00 ${superPercent}%, #2A2250 ${superPercent}%, #2A2250 100%)`,
+                  borderColor: superReady ? '#FFFFFF' : '#3B3166',
+                  color: superReady ? '#15102B' : '#FFFFFF',
+                }}
+              >
+                {superReady ? 'SUPER! +10' : `SUPER ${superPercent}%`}
+              </button>
             ) : null}
-            <span className="mt-3 text-sm font-extrabold">
-              Your taps: <span data-testid="battle-own-total">{displayedOwnTotal}</span>
-            </span>
-          </button>
+            <p className="text-lg font-extrabold text-white">
+              Your hits: <span data-testid="battle-own-total">{displayedOwnTotal}</span>
+            </p>
+          </>
         )}
+        {superFlash ? (
+          <span
+            role="status"
+            aria-live="polite"
+            data-testid="battle-super-flash"
+            className={`battle-display pointer-events-none absolute inset-x-0 top-[38%] z-20 text-5xl font-black text-white sm:text-6xl ${
+              reducedMotion ? 'battle-super-flash' : `battle-super-flash-${superFlash}`
+            }`}
+            style={{ textShadow: '0 5px 0 #15102B' }}
+          >
+            SUPER!
+          </span>
+        ) : null}
       </section>
     );
   };
@@ -769,25 +869,18 @@ export function ParticipantBattle({
       >
         <p
           data-testid="battle-winner"
-          className="font-display text-4xl font-black leading-tight sm:text-5xl"
+          className="battle-display text-4xl font-black leading-tight sm:text-5xl"
           style={{ color: resultColor }}
         >
           {resultTitle}
         </p>
-        <p
-          data-testid="battle-final-score"
-          className="mt-3 font-display text-2xl font-extrabold text-white"
-        >
-          {emojis[0]} {totals[0]} – {totals[1]} {emojis[1]}
-        </p>
         {selectedSide !== null ? (
-          <p data-testid="battle-final-own" className="mt-3 text-sm font-semibold text-white/75">
+          <p data-testid="battle-final-own" className="mt-4 text-sm font-semibold text-white/75">
             You backed {sideEmoji} · <span data-testid="battle-own-total">{displayedOwnTotal}</span>{' '}
             {displayedOwnTotal === 1 ? 'tap' : 'taps'}
           </p>
         ) : null}
       </div>
-      <ScoreBoard emojis={emojis} totals={totals} counts={counts} selectedSide={selectedSide} />
     </section>
   );
 
@@ -826,31 +919,6 @@ export function ParticipantBattle({
               ? renderActive()
               : renderFinalized()}
       </div>
-
-      {floating.length > 0 ? (
-        <div
-          aria-hidden="true"
-          data-testid="battle-floating-layer"
-          className="pointer-events-none absolute inset-0 z-30 overflow-hidden"
-        >
-          {floating.map((burst) => (
-            <span
-              key={burst.id}
-              data-testid="battle-floating-emoji"
-              className="battle-float-emoji text-4xl sm:text-5xl"
-              style={
-                {
-                  left: `${burst.left}%`,
-                  '--battle-drift': `${burst.drift}px`,
-                  '--battle-rotate': `${burst.rotate}deg`,
-                } as CSSProperties
-              }
-            >
-              {burst.emoji}
-            </span>
-          ))}
-        </div>
-      ) : null}
     </article>
   );
 }

@@ -1254,8 +1254,9 @@ describe('participant emoji battle', () => {
     expect(screen.getByTestId('battle-side-0')).toBeEnabled();
     expect(screen.getByTestId('battle-side-1')).toBeEnabled();
     expect(screen.getByTestId('battle-side-0')).toHaveAttribute('aria-pressed', 'false');
-    expect(screen.getByTestId('battle-score-value-0')).toHaveTextContent('0');
-    expect(screen.getByTestId('battle-score-value-1')).toHaveTextContent('0');
+    expect(screen.queryByLabelText('Battle scores')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('battle-score-value-0')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('battle-score-value-1')).not.toBeInTheDocument();
     const stage = document.querySelector('[data-block-type="emoji_battle"]');
     expect(stage).toHaveClass('block-enter', 'bg-[#15102B]', 'text-white');
     expect(screen.queryAllByRole('link')).toHaveLength(0);
@@ -1306,10 +1307,13 @@ describe('participant emoji battle', () => {
     act(() => socket.emit(mockApi.publicState('s-battle')));
 
     expect(screen.getByTestId('battle-ready')).toBeInTheDocument();
+    expect(screen.getByTestId('battle-ready')).toHaveTextContent('READY...');
+    expect(screen.getByTestId('battle-ready')).toHaveTextContent('🐙');
     expect(screen.getByTestId('battle-phase')).toHaveTextContent('Get ready');
     expect(screen.getByTestId('battle-countdown-number')).toHaveTextContent('3');
     expect(screen.getByTestId('battle-locked-side')).toHaveTextContent('🐙 Side B locked in');
     expect(screen.getByText('seconds')).toBeInTheDocument();
+    expect(screen.queryByLabelText('Battle scores')).not.toBeInTheDocument();
     act(() => {
       vi.advanceTimersByTime(1000);
     });
@@ -1321,7 +1325,7 @@ describe('participant emoji battle', () => {
     vi.useRealTimers();
   });
 
-  it('restores side and accepted total, follows server scores, pauses/resumes, reconnects, and shows the winner', async () => {
+  it('restores side and accepted total, hides opponent scores, pauses/resumes, reconnects, and shows the winner', async () => {
     const mockApi = new MockApi({
       sessions: [
         {
@@ -1362,14 +1366,18 @@ describe('participant emoji battle', () => {
     await screen.findByRole('heading', { level: 2, name: 'Fire vs Ice' });
     expect(screen.getByTestId('battle-active')).toBeInTheDocument();
     expect(screen.getByTestId('battle-phase')).toHaveTextContent('Battle live');
+    expect(screen.getByText('YOU ARE 🔥')).toBeInTheDocument();
     expect(screen.getByText('🔥 Side A')).toBeInTheDocument();
+    expect(screen.getByTestId('battle-tap')).toHaveTextContent('TAP!');
+    expect(screen.getByTestId('battle-tap')).toHaveTextContent('🔥');
     expect(screen.getByTestId('battle-own-total')).toHaveTextContent('12');
-    expect(screen.getByTestId('battle-score-value-0')).toHaveTextContent('12');
-    expect(screen.getByTestId('battle-score-value-1')).toHaveTextContent('9');
-    expect(screen.getByTestId('battle-tap-score-0')).toHaveTextContent('🔥 12');
-    expect(screen.getByTestId('battle-tap-score-1')).toHaveTextContent('9 ❄️');
+    expect(screen.queryByLabelText('Battle scores')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('battle-score-value-1')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('battle-tap-score-1')).not.toBeInTheDocument();
+    expect(screen.queryByText('9')).not.toBeInTheDocument();
     expect(screen.getByTestId('battle-time-left')).toHaveTextContent('20');
     expect(screen.getByTestId('battle-tap')).toBeEnabled();
+    expect(screen.getByTestId('battle-super')).toHaveTextContent('SUPER 0%');
     expect(screen.queryByTestId('battle-side-0')).not.toBeInTheDocument();
 
     await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
@@ -1394,8 +1402,9 @@ describe('participant emoji battle', () => {
     act(() => reconnected.emit(mockApi.publicState('s-restore')));
     vi.useRealTimers();
     expect(screen.getByTestId('battle-own-total')).toHaveTextContent('15');
-    expect(screen.getByTestId('battle-score-value-0')).toHaveTextContent('15');
-    expect(screen.getByTestId('battle-score-value-1')).toHaveTextContent('9');
+    expect(screen.queryByTestId('battle-score-value-0')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('battle-score-value-1')).not.toBeInTheDocument();
+    expect(screen.queryByText('9')).not.toBeInTheDocument();
 
     // Paused: taps are disabled and the paused banner stays visible.
     session.status = 'paused';
@@ -1406,6 +1415,7 @@ describe('participant emoji battle', () => {
     expect(screen.getByTestId('battle-phase')).toHaveTextContent('Paused');
     expect(screen.getByTestId('battle-tap')).toBeDisabled();
     expect(screen.getByTestId('battle-tap')).toHaveTextContent('Paused');
+    expect(screen.queryByTestId('battle-super')).not.toBeInTheDocument();
     expect(screen.getByTestId('battle-own-total')).toHaveTextContent('15');
 
     // Resume restores the active tap button from the server snapshot.
@@ -1425,11 +1435,14 @@ describe('participant emoji battle', () => {
     expect(screen.getByTestId('battle-result')).toBeInTheDocument();
     expect(screen.getByTestId('battle-phase')).toHaveTextContent('Final result');
     expect(screen.getByTestId('battle-winner')).toHaveTextContent('🔥 wins!');
-    expect(screen.getByTestId('battle-final-score')).toHaveTextContent('🔥 15 – 9 ❄️');
     expect(screen.getByTestId('battle-final-own')).toHaveTextContent('You backed 🔥 · 15 taps');
-    expect(screen.getByTestId('battle-score-value-0')).toHaveTextContent('15');
-    expect(screen.getByTestId('battle-score-value-1')).toHaveTextContent('9');
+    expect(screen.queryByTestId('battle-final-score')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('battle-score-value-0')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('battle-score-value-1')).not.toBeInTheDocument();
+    expect(screen.queryByText('9')).not.toBeInTheDocument();
     expect(screen.queryByTestId('battle-tap')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('battle-super')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /rematch/i })).not.toBeInTheDocument();
   });
 
   it('batches taps into one running total every 500 ms and sends a final total when time ends', async () => {
@@ -1489,14 +1502,22 @@ describe('participant emoji battle', () => {
 
     const tap = screen.getByTestId('battle-tap');
     expect(tap).toBeEnabled();
+    expect(tap).toHaveTextContent('TAP!');
     expect(screen.getByTestId('battle-time-left')).toHaveTextContent('20');
-    expect(screen.getByTestId('battle-score-value-1')).toHaveTextContent('2');
+    expect(screen.queryByTestId('battle-score-value-1')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('battle-tap-score-1')).not.toBeInTheDocument();
+    expect(screen.queryByText('2')).not.toBeInTheDocument();
 
     fireEvent.click(tap);
     fireEvent.click(tap);
     fireEvent.click(tap);
     expect(screen.getByTestId('battle-own-total')).toHaveTextContent('3');
-    expect(screen.getAllByTestId('battle-floating-emoji')).toHaveLength(3);
+    const plusPool = screen.getAllByTestId('battle-plus');
+    expect(plusPool).toHaveLength(12);
+    expect(plusPool.every((plus) => plus.textContent === '+1')).toBe(true);
+    expect(plusPool.filter((plus) => plus.getAttribute('data-active') === 'true')).toHaveLength(3);
+    expect(screen.getByTestId('battle-super')).toHaveTextContent('SUPER 10%');
+    expect(screen.getByTestId('battle-super')).toBeDisabled();
     expect(vibrate.mock.calls).toEqual([[10], [10], [10]]);
     expect(battleTotalRequests(mockApi)).toHaveLength(0);
 
@@ -1551,6 +1572,8 @@ describe('participant emoji battle', () => {
     expect(screen.getByTestId('battle-own-total')).toHaveTextContent('8');
     expect(screen.getByTestId('battle-phase')).toHaveTextContent("Time's up");
     expect(screen.getByTestId('battle-tap')).toBeDisabled();
+    expect(screen.getByTestId('battle-tap')).toHaveTextContent('TIME!');
+    expect(screen.queryByTestId('battle-super')).not.toBeInTheDocument();
     expect(vibrate).toHaveBeenCalledTimes(8);
     fireEvent.click(screen.getByTestId('battle-tap'));
     expect(vibrate).toHaveBeenCalledTimes(8);
@@ -1559,6 +1582,118 @@ describe('participant emoji battle', () => {
       await vi.advanceTimersByTimeAsync(1000);
     });
     expect(battleTotalRequests(mockApi)).toHaveLength(4);
+    vi.useRealTimers();
+  });
+
+  it('fills the SUPER bar on real taps, adds +10 once, and only allows it during the round', async () => {
+    const mockApi = new MockApi({
+      sessions: [
+        {
+          id: 's-super',
+          experience_title: 'Super Battle',
+          status: 'live',
+          join_code: 'SUP234',
+          revision: 3,
+          current_block_id: 'battle-1',
+          blocks: [
+            {
+              id: 'battle-1',
+              type: 'emoji_battle',
+              position: 0,
+              state: 'open',
+              config: { title: 'Super Tap', emojis: ['🐝', '🐞'] },
+              battle: {
+                phase: 'open',
+                remaining_ms: null,
+                participants: [
+                  { participant_id: 'par-1', side: 0, total: 0 },
+                  { participant_id: 'par-2', side: 1, total: 4 },
+                ],
+              },
+            },
+          ],
+          participants: [
+            { id: 'par-1', display_name: 'Asha' },
+            { id: 'par-2', display_name: 'Bob' },
+          ],
+        },
+      ],
+    });
+    seedParticipantCookie(mockApi, 's-super', { id: 'par-1', display_name: 'Asha' });
+    installGlobals(mockApi);
+    renderApp(['/participant']);
+
+    await screen.findByRole('heading', { level: 2, name: 'Super Tap' });
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+
+    const session = mockApi.sessions[0];
+    const battle = session.battles['battle-1'];
+    const vibrate = vi.fn(() => true);
+    Object.defineProperty(navigator, 'vibrate', { configurable: true, value: vibrate });
+    vi.useFakeTimers();
+    session.blocks[0].state = 'active';
+    battle.phase = 'active';
+    battle.remaining_ms = 20000;
+    session.revision = 4;
+    act(() => socket.emit(mockApi.publicState('s-super')));
+
+    const tap = screen.getByTestId('battle-tap');
+    const superButton = () => screen.getByTestId('battle-super');
+    expect(tap).toHaveTextContent('TAP!');
+    expect(tap).toHaveTextContent('🐝');
+    expect(screen.queryByText('4')).not.toBeInTheDocument();
+    expect(superButton()).toBeDisabled();
+    expect(superButton()).toHaveTextContent('SUPER 0%');
+    expect(superButton()).toHaveAttribute('data-ready', 'false');
+
+    for (let index = 0; index < 29; index += 1) {
+      fireEvent.click(tap);
+    }
+    expect(screen.getByTestId('battle-own-total')).toHaveTextContent('29');
+    expect(superButton()).toBeDisabled();
+    expect(superButton()).toHaveTextContent('SUPER 99%');
+
+    fireEvent.click(tap);
+    expect(screen.getByTestId('battle-own-total')).toHaveTextContent('30');
+    expect(superButton()).toBeEnabled();
+    expect(superButton()).toHaveTextContent('SUPER! +10');
+    expect(superButton()).toHaveAttribute('data-ready', 'true');
+    expect(superButton()).toHaveClass('battle-super-ready');
+    const plusPool = screen.getAllByTestId('battle-plus');
+    expect(plusPool).toHaveLength(12);
+    expect(plusPool.filter((plus) => plus.getAttribute('data-active') === 'true')).toHaveLength(12);
+
+    fireEvent.click(superButton());
+    expect(screen.getByTestId('battle-own-total')).toHaveTextContent('40');
+    expect(superButton()).toBeDisabled();
+    expect(superButton()).toHaveTextContent('SUPER 0%');
+    expect(superButton()).toHaveAttribute('data-ready', 'false');
+    expect(screen.getByTestId('battle-super-flash')).toHaveTextContent('SUPER!');
+    expect(screen.getAllByTestId('battle-plus')).toHaveLength(12);
+    expect(vibrate).toHaveBeenCalledTimes(31);
+
+    fireEvent.click(superButton());
+    expect(screen.getByTestId('battle-own-total')).toHaveTextContent('40');
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(500);
+    });
+    expect(battleTotalRequests(mockApi)).toEqual([{ block_id: 'battle-1', total: 40 }]);
+    expect(screen.getByTestId('battle-own-total')).toHaveTextContent('40');
+    expect(screen.getByTestId('battle-super-flash')).toBeInTheDocument();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(200);
+    });
+    expect(screen.queryByTestId('battle-super-flash')).not.toBeInTheDocument();
+
+    session.blocks[0].state = 'finalized';
+    session.revision = 5;
+    act(() => socket.emit(mockApi.publicState('s-super')));
+    expect(screen.getByTestId('battle-result')).toBeInTheDocument();
+    expect(screen.queryByTestId('battle-super')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('battle-tap')).not.toBeInTheDocument();
     vi.useRealTimers();
   });
 
@@ -1624,8 +1759,9 @@ describe('participant emoji battle', () => {
 
     fireEvent.click(tap);
     expect(screen.getByTestId('battle-own-total')).toHaveTextContent('2');
-    expect(screen.queryByTestId('battle-floating-layer')).not.toBeInTheDocument();
-    expect(screen.queryAllByTestId('battle-floating-emoji')).toHaveLength(0);
+    expect(screen.getByTestId('battle-super')).not.toHaveClass('battle-super-ready');
+    expect(screen.queryByTestId('battle-plus-layer')).not.toBeInTheDocument();
+    expect(screen.queryAllByTestId('battle-plus')).toHaveLength(0);
 
     const session = mockApi.sessions[0];
     session.blocks[0].state = 'finalized';
@@ -1635,7 +1771,10 @@ describe('participant emoji battle', () => {
     act(() => socket.emit(mockApi.publicState('s-tie')));
     expect(screen.getByTestId('battle-result')).toBeInTheDocument();
     expect(screen.getByTestId('battle-winner')).toHaveTextContent("It's a tie!");
-    expect(screen.getByTestId('battle-final-score')).toHaveTextContent('⭐ 1 – 1 🌙');
+    expect(screen.queryByTestId('battle-final-score')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('battle-score-value-0')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('battle-score-value-1')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /rematch/i })).not.toBeInTheDocument();
   });
 
   it('lets a participant without a side watch the round and final result', async () => {
@@ -1676,8 +1815,11 @@ describe('participant emoji battle', () => {
     await screen.findByTestId('battle-no-side');
     expect(screen.getByTestId('battle-no-side')).toHaveTextContent("You're watching this one");
     expect(screen.queryByTestId('battle-tap')).not.toBeInTheDocument();
-    expect(screen.getByTestId('battle-score-value-0')).toHaveTextContent('0');
-    expect(screen.getByTestId('battle-score-value-1')).toHaveTextContent('4');
+    expect(screen.queryByTestId('battle-super')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Battle scores')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('battle-score-value-0')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('battle-score-value-1')).not.toBeInTheDocument();
+    expect(screen.queryByText('4')).not.toBeInTheDocument();
 
     await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
     const socket = MockWebSocket.latest();
@@ -1689,5 +1831,9 @@ describe('participant emoji battle', () => {
     expect(screen.getByTestId('battle-result')).toBeInTheDocument();
     expect(screen.getByTestId('battle-winner')).toHaveTextContent('🦁 wins!');
     expect(screen.queryByTestId('battle-final-own')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('battle-final-score')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('battle-score-value-0')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('battle-score-value-1')).not.toBeInTheDocument();
+    expect(screen.queryByText('4')).not.toBeInTheDocument();
   });
 });

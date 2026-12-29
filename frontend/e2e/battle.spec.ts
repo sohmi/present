@@ -139,6 +139,7 @@ test('host publishes an emoji battle, phones tap with a mid-round refresh, and e
   await expect(phoneA.getByTestId('battle-side-picker')).toHaveCount(0);
   await expect(phoneA.getByText('🐸 Side A')).toBeVisible();
   await expect(phoneA.getByTestId('battle-own-total')).toHaveText('6');
+  await expect(phoneA.getByTestId('battle-score-value-1')).toHaveCount(0);
   await expect(phoneA.getByTestId('battle-tap')).toBeEnabled();
   await expect(phoneA.getByTestId('battle-tap')).toContainText('🐸');
 
@@ -181,7 +182,8 @@ test('host publishes an emoji battle, phones tap with a mid-round refresh, and e
   ] as const) {
     await expect(phone.getByTestId('battle-result')).toBeVisible({ timeout: 10_000 });
     await expect(phone.getByTestId('battle-winner')).toHaveText('🐸 wins!');
-    await expect(phone.getByTestId('battle-final-score')).toHaveText('🐸 8 – 4 🐙');
+    await expect(phone.getByTestId('battle-final-score')).toHaveCount(0);
+    await expect(phone.getByTestId('battle-result')).not.toContainText('8 – 4');
     await expect(phone.getByTestId('battle-own-total')).toHaveText(ownTotal);
     await expect(phone.getByTestId('battle-final-own')).toContainText(finalOwn);
   }
