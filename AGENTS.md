@@ -6,10 +6,6 @@
 - Commit only files you changed.
 - Run relevant checks and show output.
 
-## Current work note
-- `emoji_battle` step 5 is unfinished.
-- Do not move, delete, or edit `backend/app/modules/emoji_battle/coordinator.py` except in a task to finish step 5.
-
 ## Check commands (from `README.md`)
 - Backend (from `backend/`, venv active):
   - `pytest`
