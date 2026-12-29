@@ -58,9 +58,7 @@ export function PollBars({
   const labelClass = size === 'large' ? 'text-xl sm:text-2xl' : 'text-sm';
   const countClass = size === 'large' ? 'text-xl sm:text-2xl' : 'text-sm';
   const percentClass =
-    size === 'large'
-      ? 'px-3 py-1 text-2xl sm:text-3xl'
-      : 'px-2 py-0.5 text-base sm:text-lg';
+    size === 'large' ? 'px-3 py-1 text-2xl sm:text-3xl' : 'px-2 py-0.5 text-base sm:text-lg';
 
   return (
     <>
