@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -36,6 +37,15 @@ from app.modules.sessions import service as sessions_service
 from app.modules.sessions.routes import router as sessions_router
 
 FRONTEND_DIST_DIR = PROJECT_ROOT / "frontend" / "dist"
+
+
+def _configure_logging() -> None:
+    """Give app loggers a stderr handler when run under plain uvicorn."""
+    if not logging.getLogger().handlers:
+        logging.basicConfig(
+            level=logging.INFO,
+            format="%(levelname)s:     %(name)s: %(message)s",
+        )
 
 
 @asynccontextmanager
@@ -113,6 +123,7 @@ def create_app(
     proxies ``/api`` and ``/ws`` to this app.
     """
     resolved_settings = settings or get_settings()
+    _configure_logging()
 
     app = FastAPI(
         title="Interactive Experience Platform API",

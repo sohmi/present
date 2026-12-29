@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from typing import Any
 
 import pytest
@@ -94,6 +95,13 @@ def test_fixed_window_limiter_acquires_releases_and_resets() -> None:
     reset = limiter.acquire("key", limit=2, window_seconds=60)
     assert reset.lease is not None
     assert reset.retry_after == 0
+
+    # A longer warning window must not mask a shorter window's first warning.
+    assert limiter.should_warn("203.0.113.9", window_ends_at=600) is True
+    assert limiter.should_warn("203.0.113.9", window_ends_at=600) is False
+    assert limiter.should_warn("203.0.113.9", window_ends_at=60) is True
+    assert limiter.should_warn("203.0.113.9", window_ends_at=60) is False
+    assert limiter.should_warn("203.0.113.9", window_ends_at=120) is True
 
 
 async def test_fifty_phones_behind_one_ip_with_mistyped_codes_all_join(
@@ -271,6 +279,82 @@ async def test_trusted_proxy_uses_rightmost_untrusted_forwarded_hop(
         headers={**csrf, "X-Forwarded-For": "203.0.113.250, 198.51.100.8"},
     )
     assert other_ip.status_code == 200, other_ip.text
+
+
+async def test_rate_limit_warning_is_once_per_ip_and_window_without_secrets(
+    app: FastAPI,
+    client_factory: Any,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    clock = [0.0]
+    app.state.rate_limiter = FixedWindowRateLimiter(clock=lambda: clock[0])
+    monkeypatch.setattr(participants_routes, "JOIN_FAILED_LIMIT_PER_IP", 2)
+    phone = await client_factory()
+    headers = await csrf_headers(phone)
+    phone.cookies.set("iep_participant", "secret-participant-cookie")
+    wrong_code = "ABC123"
+    display_name = "Secret Display Name"
+    caplog.set_level(logging.WARNING, logger="app.modules.participants.routes")
+
+    for _ in range(2):
+        failed = await phone.post(
+            "/api/v1/join",
+            json={"code": wrong_code, "display_name": display_name},
+            headers=headers,
+        )
+        assert_error(failed, 404, "not_found")
+
+    for _ in range(2):
+        blocked = await phone.post(
+            "/api/v1/join",
+            json={"code": wrong_code, "display_name": display_name},
+            headers=headers,
+        )
+        assert_error(blocked, 429, "rate_limited")
+
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "app.modules.participants.routes"
+        and "Join rate limit exceeded" in record.getMessage()
+    ]
+    assert len(warnings) == 1
+    assert "client_ip=127.0.0.1" in warnings[0]
+    assert "bucket=failed_per_ip" in warnings[0]
+
+    clock[0] = 60.0
+    for _ in range(2):
+        failed = await phone.post(
+            "/api/v1/join",
+            json={"code": wrong_code, "display_name": display_name},
+            headers=headers,
+        )
+        assert_error(failed, 404, "not_found")
+    blocked = await phone.post(
+        "/api/v1/join",
+        json={"code": wrong_code, "display_name": display_name},
+        headers=headers,
+    )
+    assert_error(blocked, 429, "rate_limited")
+    blocked_again = await phone.post(
+        "/api/v1/join",
+        json={"code": wrong_code, "display_name": display_name},
+        headers=headers,
+    )
+    assert_error(blocked_again, 429, "rate_limited")
+
+    warnings = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "app.modules.participants.routes"
+        and "Join rate limit exceeded" in record.getMessage()
+    ]
+    assert len(warnings) == 2
+    for message in warnings:
+        assert wrong_code not in message
+        assert display_name not in message
+        assert "secret-participant-cookie" not in message
 
 
 async def test_successful_join_ceilings_apply_per_ip_and_per_code(

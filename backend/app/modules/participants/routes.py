@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from fastapi import APIRouter, Request, Response
@@ -20,6 +21,8 @@ from app.modules.participants.service import (
 )
 from app.modules.realtime.hub import RealtimeHub
 from app.modules.sessions.schemas import JoinIn
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(tags=["participants"])
 
@@ -40,11 +43,23 @@ def _acquire_join_lease(
     limiter: FixedWindowRateLimiter,
     key: str,
     *,
+    client_ip: str,
+    bucket: str,
     limit: int,
     window_seconds: int,
 ) -> RateLimitLease:
     decision = limiter.acquire(key, limit=limit, window_seconds=window_seconds)
     if decision.lease is None:
+        if limiter.should_warn(client_ip, window_ends_at=decision.window_ends_at):
+            logger.warning(
+                "Join rate limit exceeded client_ip=%s bucket=%s limit=%d "
+                "window_seconds=%d retry_after=%d",
+                client_ip,
+                bucket,
+                limit,
+                window_seconds,
+                decision.retry_after,
+            )
         raise AppError(
             429,
             "rate_limited",
@@ -102,6 +117,8 @@ async def join(payload: JoinIn, request: Request, response: Response) -> dict[st
         failed_lease = _acquire_join_lease(
             limiter,
             f"join:failed:{client_ip}",
+            client_ip=client_ip,
+            bucket="failed_per_ip",
             limit=JOIN_FAILED_LIMIT_PER_IP,
             window_seconds=JOIN_FAILED_WINDOW_SECONDS,
         )
@@ -109,6 +126,8 @@ async def join(payload: JoinIn, request: Request, response: Response) -> dict[st
         ip_lease = _acquire_join_lease(
             limiter,
             f"join:success:ip:{client_ip}",
+            client_ip=client_ip,
+            bucket="success_per_ip",
             limit=JOIN_SUCCESS_LIMIT_PER_IP,
             window_seconds=JOIN_SUCCESS_WINDOW_SECONDS,
         )
@@ -116,6 +135,8 @@ async def join(payload: JoinIn, request: Request, response: Response) -> dict[st
         code_lease = _acquire_join_lease(
             limiter,
             f"join:success:code:{normalized_code}",
+            client_ip=client_ip,
+            bucket="success_per_code",
             limit=JOIN_SUCCESS_LIMIT_PER_CODE,
             window_seconds=JOIN_SUCCESS_WINDOW_SECONDS,
         )

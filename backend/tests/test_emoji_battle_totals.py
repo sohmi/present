@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
+import pytest
 from app.core.time import to_iso
 from app.db import read_tx, write_tx
 from app.modules.emoji_battle.lifecycle import ACTIVE_MS
@@ -512,6 +514,60 @@ async def test_background_flusher_persists_dirty_totals_periodically(
     assert row is not None and row["total"] == 10
     assert broadcasts == [session_id]
     assert int((await _session_row(app, session_id))["revision"]) == revision_before + 1
+
+
+async def test_round_summary_logs_counts_once_and_redacts_sensitive_values(
+    app: FastAPI,
+    client: AsyncClient,
+    client_factory: Any,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    session_id, block_id = await _battle_session(client)
+    session = await _session_row(app, session_id)
+    code = str(session["join_code"])
+    ada, _ = await _join(client_factory, code, "Ada Lovelace")
+    ben, _ = await _join(client_factory, code, "Grace Hopper")
+    carole, _ = await _join(client_factory, code, "Carole")
+    await _control(client, session_id, "next")
+    assert (await _side(ada, block_id, 0)).status_code == 200
+    assert (await _side(ben, block_id, 1)).status_code == 200
+    await _control(client, session_id, "open")
+    await _make_active(app, session_id, block_id, elapsed_seconds=5, remaining_seconds=15)
+
+    coordinator = app.state.battle_coordinator
+    await coordinator.stop()
+    caplog.set_level(logging.INFO, logger="app.modules.emoji_battle.coordinator")
+
+    assert (await _total(ada, block_id, 10)).status_code == 200
+    assert (await _total(ben, block_id, 20)).status_code == 200
+    assert (await _total(ada, block_id, 15)).status_code == 200
+    assert_error(await _total(carole, block_id, 5), 409, "side_not_chosen")
+    await coordinator.flush_once()
+
+    revealed = await _control(client, session_id, "reveal")
+    assert revealed["blocks"][0]["state"] == "finalized"
+    # Repeated finalisation cleanup / late taps must not emit another summary.
+    await coordinator.finish_finalizing(session_id, committed=True)
+    assert_error(await _total(ada, block_id, 99), 409, "battle_finalized")
+
+    messages = [
+        record.getMessage()
+        for record in caplog.records
+        if record.name == "app.modules.emoji_battle.coordinator"
+        and "emoji_battle round summary" in record.getMessage()
+    ]
+    assert len(messages) == 1
+    message = messages[0]
+    assert f"session_id={session_id}" in message
+    assert f"block_id={block_id}" in message
+    assert "players=2 " in message
+    assert "accepted_taps=3 " in message
+    assert "rejected_taps=1 " in message
+    slowest = next(part for part in message.split() if part.startswith("slowest_save_ms="))
+    assert float(slowest.split("=", 1)[1]) >= 0.0
+    participant_cookie = ada.cookies.get("iep_participant") or "missing-cookie"
+    for sensitive in (code, "Ada Lovelace", "Grace Hopper", "Carole", participant_cookie):
+        assert sensitive not in message
 
 
 async def test_concurrent_totals_serialize_without_lost_updates(

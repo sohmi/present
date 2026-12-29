@@ -28,6 +28,7 @@ class RateLimitDecision:
 
     lease: RateLimitLease | None
     retry_after: int = 0
+    window_ends_at: int = 0
 
 
 @dataclass
@@ -46,6 +47,7 @@ class FixedWindowRateLimiter:
     def __init__(self, *, clock: Callable[[], float] = time.monotonic) -> None:
         self._clock = clock
         self._counters: dict[str, _WindowCounter] = {}
+        self._warned_windows: set[tuple[str, int]] = set()
 
     def acquire(self, key: str, *, limit: int, window_seconds: int) -> RateLimitDecision:
         """Reserve one hit in the current fixed window or return Retry-After."""
@@ -62,10 +64,25 @@ class FixedWindowRateLimiter:
             return RateLimitDecision(
                 lease=None,
                 retry_after=max(1, math.ceil(entry.expires_at - now)),
+                window_ends_at=entry.expires_at,
             )
         entry.count += 1
         self._maybe_prune(now)
-        return RateLimitDecision(lease=RateLimitLease(key=key, expires_at=entry.expires_at))
+        return RateLimitDecision(
+            lease=RateLimitLease(key=key, expires_at=entry.expires_at),
+            window_ends_at=entry.expires_at,
+        )
+
+    def should_warn(self, key: str, *, window_ends_at: int) -> bool:
+        """Return True at most once per key per fixed window."""
+        marker = (key, window_ends_at)
+        if marker in self._warned_windows:
+            return False
+        self._warned_windows.add(marker)
+        now = self._clock()
+        if len(self._warned_windows) > 4096:
+            self._warned_windows = {item for item in self._warned_windows if item[1] > now}
+        return True
 
     def release(self, lease: RateLimitLease) -> None:
         """Undo a reserved hit when the request did not count in that window."""

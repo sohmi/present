@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -72,6 +73,11 @@ class _BattleState:
     sides: dict[str, int] = field(default_factory=dict)
     persisted_totals: dict[str, int] = field(default_factory=dict)
     loaded: bool = False
+    accepted_taps: int = 0
+    rejected_taps: int = 0
+    slowest_save_ms: float = 0.0
+    finalize_started_at: float | None = None
+    summary_logged: bool = False
 
 
 @dataclass(frozen=True)
@@ -423,9 +429,12 @@ class BattleCoordinator:
         state = self._state(session_id, block_id)
         async with state.lock:
             state.finalizing = True
+            if state.finalize_started_at is None:
+                state.finalize_started_at = time.perf_counter()
 
     async def finish_finalizing(self, session_id: str, *, committed: bool) -> None:
         """Clear finalising flags for this session after commit/rollback."""
+        summaries: list[tuple[str, str, int, int, int, float]] = []
         for key, state in list(self._battles.items()):
             if key[0] != session_id:
                 continue
@@ -434,10 +443,40 @@ class BattleCoordinator:
                     continue
                 state.finalizing = False
                 if committed:
+                    if state.finalize_started_at is not None:
+                        elapsed_ms = (time.perf_counter() - state.finalize_started_at) * 1000.0
+                        if elapsed_ms > state.slowest_save_ms:
+                            state.slowest_save_ms = elapsed_ms
+                        state.finalize_started_at = None
+                    if not state.summary_logged:
+                        state.summary_logged = True
+                        summaries.append(
+                            (
+                                key[0],
+                                key[1],
+                                len(state.sides),
+                                state.accepted_taps,
+                                state.rejected_taps,
+                                state.slowest_save_ms,
+                            )
+                        )
                     state.totals.clear()
                     state.dirty.clear()
-                elif not state.totals and not state.dirty:
-                    self._battles.pop(key, None)
+                else:
+                    state.finalize_started_at = None
+                    if not state.totals and not state.dirty:
+                        self._battles.pop(key, None)
+        for session_id, block_id, players, accepted, rejected, slowest_save_ms in summaries:
+            logger.info(
+                "emoji_battle round summary session_id=%s block_id=%s players=%d "
+                "accepted_taps=%d rejected_taps=%d slowest_save_ms=%.2f",
+                session_id,
+                block_id,
+                players,
+                accepted,
+                rejected,
+                slowest_save_ms,
+            )
 
     async def flush_dirty_in_tx(
         self,
@@ -468,6 +507,14 @@ class BattleCoordinator:
 
     # ---------------------------------------------------------------- totals
 
+    async def _note_rejected_tap(self, session_id: str, block_id: str) -> None:
+        state = self._battles.get((session_id, block_id))
+        if state is None:
+            return
+        async with state.lock:
+            if not state.summary_logged:
+                state.rejected_taps += 1
+
     async def submit_total(
         self,
         *,
@@ -492,6 +539,7 @@ class BattleCoordinator:
                 raise AppError(401, "unauthenticated", _UNAUTHENTICATED_MESSAGE)
 
             if session_state.status != "live":
+                await self._note_rejected_tap(session_id, block_id)
                 if session_state.status == "paused":
                     raise AppError(409, "session_paused", "This session is paused.")
                 if session_state.status == "ended":
@@ -501,6 +549,7 @@ class BattleCoordinator:
                 session_state.current_block_id != block_id
                 or session_state.current_block_type != "emoji_battle"
             ):
+                await self._note_rejected_tap(session_id, block_id)
                 raise AppError(409, "block_not_active", "This battle is not the current block.")
 
             state = self._battles.get((session_id, block_id))
@@ -511,6 +560,8 @@ class BattleCoordinator:
             recovery_now: datetime | None = None
             async with state.lock:
                 if state.finalizing:
+                    if not state.summary_logged:
+                        state.rejected_taps += 1
                     raise AppError(409, "battle_finalized", "This battle has already finished.")
                 now = self.clock()
                 round_ = state.round_
@@ -523,15 +574,23 @@ class BattleCoordinator:
                     recovery_now = now
                 else:
                     if block_state == "finalized":
+                        if not state.summary_logged:
+                            state.rejected_taps += 1
                         raise AppError(409, "battle_finalized", "This battle has already finished.")
                     if block_state != "active" or round_ is None:
+                        if not state.summary_logged:
+                            state.rejected_taps += 1
                         raise AppError(409, "battle_not_active", "This battle is not active.")
                     if not is_accepting_totals(round_, now):
+                        if not state.summary_logged:
+                            state.rejected_taps += 1
                         raise AppError(
                             409, "battle_not_active", "This battle is not accepting totals."
                         )
                     side = state.sides.get(participant_id)
                     if side is None:
+                        if not state.summary_logged:
+                            state.rejected_taps += 1
                         raise AppError(409, "side_not_chosen", "Choose a side before tapping.")
 
                     previous = max(
@@ -543,6 +602,7 @@ class BattleCoordinator:
                     if accepted > previous:
                         state.totals[participant_id] = accepted
                         state.dirty.add(participant_id)
+                    state.accepted_taps += 1
                     return {
                         "block_id": block_id,
                         "accepted_total": accepted,
@@ -562,6 +622,7 @@ class BattleCoordinator:
                     await self.refresh_session(session_id)
                 continue
 
+        await self._note_rejected_tap(session_id, block_id)
         raise AppError(409, "battle_not_active", "This battle is not accepting totals.")
 
     # ---------------------------------------------------------------- flusher
@@ -656,7 +717,16 @@ class BattleCoordinator:
             )
             return payloads, flushed, skipped
 
+        started = time.perf_counter()
         payloads, flushed, skipped = await write_tx(self.engine, work, session_id=session_id)
+        save_ms = (time.perf_counter() - started) * 1000.0
+        for block_id in flushed:
+            state = self._battles.get((session_id, block_id))
+            if state is None:
+                continue
+            async with state.lock:
+                if not state.summary_logged and save_ms > state.slowest_save_ms:
+                    state.slowest_save_ms = save_ms
         for block_id in skipped:
             await self._clear_inactive(session_id, block_id)
         if payloads is None:
