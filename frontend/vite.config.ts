@@ -33,5 +33,6 @@ export default defineConfig({
     setupFiles: './src/test/setup.ts',
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
     css: false,
+    maxWorkers: 4,
   },
 });
