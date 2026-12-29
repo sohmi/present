@@ -21,6 +21,7 @@ from app.core.csrf import (
 )
 from app.core.errors import error_response, register_error_handlers
 from app.core.rate_limit import FixedWindowRateLimiter
+from app.core.security_headers import SecurityHeadersMiddleware
 from app.db import create_db_engine, read_tx
 from app.modules.auth.routes import router as auth_router
 from app.modules.emoji_battle.coordinator import BattleCoordinator
@@ -121,6 +122,8 @@ def create_app(
     app.state.settings = resolved_settings
     app.state.rate_limiter = FixedWindowRateLimiter()
     app.add_middleware(CsrfMiddleware)
+    # Added last so it wraps CSRF rejections and every HTTP response too.
+    app.add_middleware(SecurityHeadersMiddleware)
     register_error_handlers(app)
 
     @app.get("/health", tags=["meta"])

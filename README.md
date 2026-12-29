@@ -161,6 +161,8 @@ Set in root `.env` (see `.env.example`):
 
 Join `POST /api/v1/join` is rate-limited in memory per process (fixed windows, reset on restart): 200 failed attempts per IP per minute (blocks further attempts, including with a correct code), 1,000 successful joins per IP per 10 minutes, and 1,000 successful joins per join code per 10 minutes. Hosting behind a reverse proxy must configure it to set/append `X-Forwarded-For` and list the proxy's IP/CIDR in `TRUSTED_PROXIES`; otherwise all clients share the proxy's IP bucket. The limiter is in-process, so multiple backend instances would need Redis (or another shared store) or separate per-instance limits.
 
+Every HTTP response includes baseline security headers (`Content-Security-Policy`, `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`). `Strict-Transport-Security` is added only for HTTPS requests, so plain-HTTP LAN testing keeps working. The CSP allows the built SPA's bundled scripts and fonts, same-origin WebSockets, React inline style attributes, and external http(s) images used by content blocks.
+
 ---
 
 ## API reference (M1 + M2 + M3 + M4)

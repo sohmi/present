@@ -33,7 +33,16 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
 }) => {
   const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
-  const watch = (target: Page) => {
+  const watch = async (target: Page) => {
+    await target.addInitScript(() => {
+      const state = window as typeof window & { __cspViolations?: string[] };
+      state.__cspViolations = [];
+      document.addEventListener('securitypolicyviolation', (event) => {
+        state.__cspViolations?.push(
+          `${event.effectiveDirective} blocked ${event.blockedURI || 'inline'}`,
+        );
+      });
+    });
     target.on('pageerror', (error) => pageErrors.push(error.message));
     target.on('console', (message) => {
       if (message.type() === 'error') {
@@ -41,7 +50,11 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
       }
     });
   };
-  watch(page);
+  const cspViolations = (target: Page) =>
+    target.evaluate(
+      () => (window as typeof window & { __cspViolations?: string[] }).__cspViolations ?? [],
+    );
+  await watch(page);
 
   const suffix = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const email = `playwright-session-${suffix}@example.com`;
@@ -49,13 +62,33 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   const joinCodePattern = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{6}$/;
 
   // Host signs up and builds an experience: Welcome, Poll, Content.
-  await page.goto('/signup');
+  const signupResponse = await page.goto('/signup');
+  expect(signupResponse).not.toBeNull();
+  const signupHeaders = signupResponse?.headers() ?? {};
+  expect(signupHeaders['content-security-policy']).toContain("default-src 'self'");
+  expect(signupHeaders['content-security-policy']).toContain("connect-src 'self' ws: wss:");
+  expect(signupHeaders['content-security-policy']).not.toContain("'unsafe-eval'");
+  expect(signupHeaders['x-content-type-options']).toBe('nosniff');
+  expect(signupHeaders['x-frame-options']).toBe('DENY');
+  // Playwright serves the built SPA over plain HTTP, so HSTS must stay off.
+  expect(signupHeaders['strict-transport-security']).toBeUndefined();
   await page.getByLabel('Display name', { exact: true }).fill('Playwright Host');
   await page.getByLabel('Email', { exact: true }).fill(email);
   await page.getByLabel('Password', { exact: true }).fill('correct horse battery');
   await page.getByRole('button', { name: 'Create account' }).click();
   await expect(page).toHaveURL(/\/dashboard$/);
   await expect(page.getByRole('heading', { level: 1, name: 'Your experiences' })).toBeVisible();
+
+  // Bundled display and body fonts load under the CSP.
+  const loadedFonts = await page.evaluate(async () => {
+    await document.fonts.ready;
+    return [...document.fonts]
+      .filter((face) => face.status === 'loaded')
+      .map((face) => face.family.replace(/["']/g, ''));
+  });
+  expect(loadedFonts).toEqual(
+    expect.arrayContaining(['Inter Variable', 'Plus Jakarta Sans Variable']),
+  );
 
   await page.getByLabel('Experience title').fill(experienceTitle);
   await page.getByRole('button', { name: 'Create experience' }).click();
@@ -118,7 +151,7 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
 
   // Open the Present screen in a second host tab; it follows live updates.
   const presentPage = await page.context().newPage();
-  watch(presentPage);
+  await watch(presentPage);
   await presentPage.goto(`/sessions/${sessionId}/present`);
   await expect(presentPage.getByTestId('present-join-code')).toHaveText(joinCode);
   await expect(presentPage.getByRole('img', { name: `QR code for ${joinUrl}` })).toBeVisible();
@@ -184,8 +217,8 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   });
   const phoneA = await phoneAContext.newPage();
   const phoneB = await phoneBContext.newPage();
-  watch(phoneA);
-  watch(phoneB);
+  await watch(phoneA);
+  await watch(phoneB);
 
   await phoneA.goto(`/s/${joinCode}`);
   await expect(phoneA.getByRole('heading', { level: 1, name: 'Join a session' })).toBeVisible();
@@ -692,6 +725,15 @@ test('launches a session, joins two phones over WebSocket, and drives Present th
   await expect(endedRow.getByText(joinCode, { exact: true })).toBeVisible();
   await expect(endedRow.getByRole('link', { name: 'View session' })).toBeVisible();
   await expect(endedRow.getByRole('link', { name: 'Present' })).toBeVisible();
+
+  // WebSockets, bundled fonts, the QR SVG and Web Audio sound all ran under this
+  // CSP above; no page may have reported a CSP violation.
+  expect([
+    ...(await cspViolations(page)),
+    ...(await cspViolations(presentPage)),
+    ...(await cspViolations(phoneA)),
+    ...(await cspViolations(phoneB)),
+  ]).toEqual([]);
 
   await phoneAContext.close();
   await phoneBContext.close();

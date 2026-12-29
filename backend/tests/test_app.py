@@ -213,6 +213,64 @@ def test_spa_fallback_when_built_frontend_exists(tmp_path: Path) -> None:
         assert ws_missing.json()["error"]["code"] == "not_found"
 
 
+def test_security_headers_on_spa_and_assets_over_http(tmp_path: Path) -> None:
+    dist = tmp_path / "dist"
+    (dist / "assets").mkdir(parents=True)
+    (dist / "index.html").write_text(
+        '<!doctype html><title>Shell</title><div id="root"></div>', encoding="utf-8"
+    )
+    (dist / "assets" / "app.js").write_text("console.log('shell');", encoding="utf-8")
+
+    app = create_app(_settings(tmp_path, cookie_secure=True), frontend_dist_dir=dist)
+    with TestClient(app) as client:
+        csp = (
+            "default-src 'self'; "
+            "script-src 'self'; "
+            "style-src 'self' 'unsafe-inline'; "
+            "img-src 'self' data: https: http:; "
+            "font-src 'self' data:; "
+            "connect-src 'self' ws: wss:; "
+            "media-src 'self' blob:; "
+            "object-src 'none'; "
+            "base-uri 'self'; "
+            "form-action 'self'; "
+            "frame-ancestors 'none'"
+        )
+        for path in ("/", "/some/client/route", "/assets/app.js"):
+            response = client.get(path)
+            assert response.status_code == 200
+            assert response.headers["content-security-policy"] == csp
+            assert response.headers["x-content-type-options"] == "nosniff"
+            assert response.headers["x-frame-options"] == "DENY"
+            assert response.headers["referrer-policy"] == "strict-origin-when-cross-origin"
+            assert (
+                response.headers["permissions-policy"] == "camera=(), microphone=(), geolocation=()"
+            )
+            assert "strict-transport-security" not in response.headers
+
+        csrf_rejected = client.post("/api/v1/does-not-exist", json={})
+        assert csrf_rejected.status_code == 403
+        assert csrf_rejected.headers["content-security-policy"] == csp
+        assert csrf_rejected.headers["x-frame-options"] == "DENY"
+        assert "strict-transport-security" not in csrf_rejected.headers
+
+
+def test_hsts_is_sent_only_over_https(tmp_path: Path) -> None:
+    http_app = create_app(_settings(tmp_path), frontend_dist_dir=tmp_path / "missing-dist")
+    with TestClient(http_app) as http_client:
+        http_response = http_client.get("/health")
+    assert http_response.status_code == 200
+    assert "strict-transport-security" not in http_response.headers
+
+    https_app = create_app(_settings(tmp_path), frontend_dist_dir=tmp_path / "missing-dist")
+    with TestClient(https_app, base_url="https://testserver") as https_client:
+        https_response = https_client.get("/health")
+    assert https_response.status_code == 200
+    assert (
+        https_response.headers["strict-transport-security"] == "max-age=31536000; includeSubDomains"
+    )
+
+
 def test_spa_fallback_returns_json_404_without_build(tmp_path: Path) -> None:
     app = create_app(_settings(tmp_path), frontend_dist_dir=tmp_path / "missing-dist")
     with TestClient(app) as client:
