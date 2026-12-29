@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 from pathlib import Path
 from typing import Annotated
 
@@ -32,6 +33,7 @@ class Settings(BaseSettings):
     database_url: str = DEFAULT_DATABASE_URL
     public_app_url: str = DEFAULT_PUBLIC_APP_URL
     allowed_origins: Annotated[list[str], NoDecode] = [DEFAULT_ALLOWED_ORIGIN]
+    trusted_proxies: Annotated[list[str], NoDecode] = []
     cookie_secure: bool = False
 
     @field_validator("public_app_url")
@@ -65,6 +67,27 @@ class Settings(BaseSettings):
                 raise ValueError(
                     f"ALLOWED_ORIGINS entry must start with http:// or https://: {origin!r}"
                 )
+        return value
+
+    @field_validator("trusted_proxies", mode="before")
+    @classmethod
+    def _split_trusted_proxies(cls, value: object) -> object:
+        if isinstance(value, str):
+            return [part.strip() for part in value.split(",") if part.strip()]
+        if isinstance(value, (list, tuple)):
+            return [str(part).strip() for part in value if str(part).strip()]
+        return value
+
+    @field_validator("trusted_proxies")
+    @classmethod
+    def _validate_trusted_proxies(cls, value: list[str]) -> list[str]:
+        for entry in value:
+            try:
+                ipaddress.ip_network(entry, strict=False)
+            except ValueError as exc:
+                raise ValueError(
+                    f"TRUSTED_PROXIES entry must be an IP address or CIDR: {entry!r}"
+                ) from exc
         return value
 
 

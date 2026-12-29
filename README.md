@@ -155,8 +155,11 @@ Set in root `.env` (see `.env.example`):
 | `PUBLIC_APP_URL` | `http://localhost:5173` | Public origin used to build join links (`/s/{code}`) and QR codes. Trailing slash is stripped. |
 | `ALLOWED_ORIGINS` | `http://localhost:5173` | Comma-separated explicit allowlist for WebSocket `Origin` checks. No wildcards; each entry must start with `http://` or `https://`. Include every origin hosts and phones actually use (localhost and LAN IP). |
 | `COOKIE_SECURE` | `false` | Keep `false` for plain-HTTP LAN dev; set `true` only behind HTTPS. Applies to the `iep_csrf`, `iep_session`, and `iep_participant` cookies. |
+| `TRUSTED_PROXIES` | empty | Comma-separated IPs/CIDRs of reverse proxies whose `X-Forwarded-For` is trusted for client-IP rate limiting. Leave empty for direct/LAN dev; forwarded headers are ignored unless the direct peer matches this list. |
 
 `PUBLIC_APP_URL` and `ALLOWED_ORIGINS` serve different jobs: join links and QR codes are built from `PUBLIC_APP_URL`, while WebSocket handshakes are checked against the browser's real `Origin` using `ALLOWED_ORIGINS`. The backend is a single-process server (see [What M3 adds (retained)](#what-m3-adds-retained)).
+
+Join `POST /api/v1/join` is rate-limited in memory per process (fixed windows, reset on restart): 60 failed attempts per IP per minute (blocks further attempts, including with a correct code), 1,000 successful joins per IP per 10 minutes, and 1,000 successful joins per join code per 10 minutes. Hosting behind a reverse proxy must configure it to set/append `X-Forwarded-For` and list the proxy's IP/CIDR in `TRUSTED_PROXIES`; otherwise all clients share the proxy's IP bucket. The limiter is in-process, so multiple backend instances would need Redis (or another shared store) or separate per-instance limits.
 
 ---
 

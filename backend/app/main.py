@@ -20,6 +20,7 @@ from app.core.csrf import (
     is_plausible_csrf_token,
 )
 from app.core.errors import error_response, register_error_handlers
+from app.core.rate_limit import FixedWindowRateLimiter
 from app.db import create_db_engine, read_tx
 from app.modules.auth.routes import router as auth_router
 from app.modules.emoji_battle.coordinator import BattleCoordinator
@@ -118,6 +119,7 @@ def create_app(
         lifespan=lifespan,
     )
     app.state.settings = resolved_settings
+    app.state.rate_limiter = FixedWindowRateLimiter()
     app.add_middleware(CsrfMiddleware)
     register_error_handlers(app)
 
