@@ -50,17 +50,23 @@ function ContentImage({ src, alt, present }: { src: string; alt: string; present
   }
 
   return (
-    <img
-      src={src}
-      alt={alt}
-      data-testid="content-image"
-      onError={() => setFailedSrc(src)}
-      className={
-        present
-          ? 'mx-auto mt-6 block max-h-[min(24rem,calc(100dvh_-_27rem))] w-auto max-w-full rounded-lg2 border-4 border-surface object-contain shadow-card'
-          : 'mx-auto mt-5 block max-h-[min(14rem,calc(100dvh_-_24rem))] w-auto max-w-full rounded-card border-2 border-surface object-contain shadow-soft'
-      }
-    />
+    <div
+      className={`flex min-h-0 w-full flex-1 items-center justify-center ${
+        present ? 'mt-6' : 'mt-5'
+      }`}
+    >
+      <img
+        src={src}
+        alt={alt}
+        data-testid="content-image"
+        onError={() => setFailedSrc(src)}
+        className={
+          present
+            ? 'max-h-full max-w-full rounded-lg2 border-4 border-surface object-contain shadow-card'
+            : 'max-h-full max-w-full rounded-card border-2 border-surface object-contain shadow-soft'
+        }
+      />
+    </div>
   );
 }
 
@@ -81,7 +87,7 @@ export function PublicBlockCard({
 }: PublicBlockCardProps) {
   const present = variant === 'present';
   const reducedMotion = usePrefersReducedMotion();
-  const stageClass = `block-enter relative isolate flex w-full flex-1 flex-col overflow-hidden ${blockStageClass[block.type]} ${
+  const stageClass = `block-enter relative isolate flex min-h-0 w-full flex-1 flex-col overflow-hidden ${blockStageClass[block.type]} ${
     present
       ? 'justify-center px-6 py-10 sm:px-12 sm:py-12 lg:px-20'
       : 'justify-center px-5 py-8 sm:px-8 sm:py-10'
@@ -135,10 +141,10 @@ export function PublicBlockCard({
     return (
       <article data-block-type="content" data-block-state={block.state} className={stageClass}>
         {blobs}
-        <div className={contentClass}>
-          <p className={eyebrowClass}>{blockLabel.content}</p>
-          {title ? <h2 className={headingClass}>{title}</h2> : null}
-          {body ? <p className={bodyClass}>{body}</p> : null}
+        <div className={`${contentClass} ${imageUrl ? 'h-full min-h-0' : ''}`}>
+          <p className={`shrink-0 ${eyebrowClass}`}>{blockLabel.content}</p>
+          {title ? <h2 className={`shrink-0 ${headingClass}`}>{title}</h2> : null}
+          {body ? <p className={`shrink-0 ${bodyClass}`}>{body}</p> : null}
           {imageUrl ? (
             <ContentImage
               key={imageUrl}

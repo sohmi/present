@@ -174,7 +174,12 @@ export function Present() {
   const showHeaderJoin = !lobby;
 
   return (
-    <div data-testid="present-screen" className="flex min-h-dvh flex-col bg-[#15102B] text-white">
+    <div
+      data-testid="present-screen"
+      className={`flex min-h-dvh flex-col bg-[#15102B] text-white ${
+        currentBlock?.type === 'content' ? 'h-dvh overflow-hidden' : ''
+      }`}
+    >
       <header className="relative z-20 flex shrink-0 flex-wrap items-center justify-between gap-3 px-5 py-3 sm:px-8">
         <div className="flex flex-wrap items-center gap-3">
           <p className="text-xs font-bold uppercase tracking-[0.18em] text-white/70">
@@ -327,7 +332,12 @@ export function Present() {
           </section>
         </main>
       ) : (
-        <main aria-label="Current session content" className="relative flex flex-1 flex-col">
+        <main
+          aria-label="Current session content"
+          className={`relative flex flex-1 flex-col ${
+            currentBlock?.type === 'content' ? 'min-h-0' : ''
+          }`}
+        >
           {!state ? (
             <section
               data-testid="present-connecting"

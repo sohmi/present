@@ -71,9 +71,7 @@ describe('content block images', () => {
   it.each(['phone', 'present'] as const)(
     'shows a fitted image on %s and hides it if it cannot load',
     (variant) => {
-      render(
-        <PublicBlockCard block={publicContentBlock} state={state} variant={variant} />,
-      );
+      render(<PublicBlockCard block={publicContentBlock} state={state} variant={variant} />);
       const image = screen.getByRole('img', { name: 'Agenda' });
       expect(image).toHaveAttribute('src', 'https://example.com/agenda.png');
       expect(image).toHaveClass('object-contain', 'max-w-full');

@@ -22,15 +22,7 @@ interface BlockRendererProps {
   compact?: boolean;
 }
 
-function ContentImage({
-  src,
-  alt,
-  compact,
-}: {
-  src: string;
-  alt: string;
-  compact: boolean;
-}) {
+function ContentImage({ src, alt, compact }: { src: string; alt: string; compact: boolean }) {
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
   if (failedSrc === src) {
@@ -57,8 +49,8 @@ function ContentImage({
       onError={() => setFailedSrc(src)}
       className={
         compact
-          ? 'mt-3 max-h-36 w-full rounded-card border border-line bg-cream object-contain'
-          : 'mt-5 max-h-80 w-full rounded-card border border-line bg-cream object-contain'
+          ? 'mx-auto mt-3 block h-auto max-h-36 w-auto max-w-full rounded-card border border-line bg-cream object-contain'
+          : 'mx-auto mt-5 block h-auto max-h-80 w-auto max-w-full rounded-card border border-line bg-cream object-contain'
       }
     />
   );

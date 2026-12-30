@@ -248,7 +248,9 @@ export function Participant() {
   return (
     <div
       data-testid="participant-screen"
-      className="flex min-h-dvh flex-col bg-[#15102B] text-white"
+      className={`flex min-h-dvh flex-col bg-[#15102B] text-white ${
+        currentBlock?.type === 'content' ? 'h-dvh overflow-hidden' : ''
+      }`}
     >
       <header className="relative z-20 flex shrink-0 items-center justify-between gap-3 px-4 py-3 sm:px-8">
         <div className="min-w-0">
@@ -263,7 +265,11 @@ export function Participant() {
         <SessionStatusBadge status={state.status} />
       </header>
 
-      <main className="relative flex flex-1 flex-col">
+      <main
+        className={`relative flex flex-1 flex-col ${
+          currentBlock?.type === 'content' ? 'min-h-0' : ''
+        }`}
+      >
         {socketStatus === 'reconnecting' ? (
           <div
             role="status"
