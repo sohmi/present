@@ -248,6 +248,76 @@ async def test_add_blocks_normalizes_configs_and_validates_server_side(
     assert [block["position"] for block in draft["blocks"]] == [0, 1, 2, 3, 4, 5]
 
 
+async def test_content_image_url_is_optional_and_accepts_http_or_https(
+    client: AsyncClient,
+) -> None:
+    await signup(client)
+    exp = await create_experience(client, title="Content images")
+    eid = exp["id"]
+
+    response = await add_block(
+        client,
+        eid,
+        if_match=1,
+        block_type="content",
+        config={
+            "title": "  Agenda  ",
+            "body": "  Plan  ",
+            "image_url": "  http://example.com/pic.png  ",
+        },
+    )
+    assert response.status_code == 201, response.text
+    created = response.json()
+    block = created["blocks"][0]
+    assert block["config"] == {
+        "title": "Agenda",
+        "body": "Plan",
+        "image_url": "http://example.com/pic.png",
+    }
+
+    updated = await api_call(
+        client,
+        "PATCH",
+        f"/api/v1/blocks/{block['id']}",
+        if_match=created["draft_version"],
+        json_body={
+            "config": {
+                "title": "Agenda",
+                "body": "Plan",
+                "image_url": "https://example.com/pic.png",
+            }
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    updated_body = updated.json()
+    assert updated_body["blocks"][0]["config"]["image_url"] == "https://example.com/pic.png"
+
+    cleared = await api_call(
+        client,
+        "PATCH",
+        f"/api/v1/blocks/{block['id']}",
+        if_match=updated_body["draft_version"],
+        json_body={"config": {"title": "Agenda", "body": "Plan", "image_url": "   "}},
+    )
+    assert cleared.status_code == 200, cleared.text
+    assert cleared.json()["blocks"][0]["config"]["image_url"] is None
+
+    for image_url in (
+        "ftp://example.com/pic.png",
+        "javascript:alert(1)",
+        "https://",
+        "https://example.com/pic image.png",
+    ):
+        rejected = await add_block(
+            client,
+            eid,
+            if_match=cleared.json()["draft_version"],
+            block_type="content",
+            config={"title": "Bad", "body": "", "image_url": image_url},
+        )
+        assert rejected.status_code == 422, rejected.text
+
+
 async def test_update_block_validates_bumps_version_and_keeps_type(
     client: AsyncClient,
 ) -> None:

@@ -1,3 +1,5 @@
+import { useState } from 'react';
+
 import type { Block } from '../lib/blocks';
 
 const blockSurface: Record<Block['type'], string> = {
@@ -18,6 +20,48 @@ interface BlockRendererProps {
   block: Block;
   /** Compact mode is used inside editor cards; preview keeps the roomy layout. */
   compact?: boolean;
+}
+
+function ContentImage({
+  src,
+  alt,
+  compact,
+}: {
+  src: string;
+  alt: string;
+  compact: boolean;
+}) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+  if (failedSrc === src) {
+    return (
+      <p
+        role="status"
+        data-testid="content-image-error"
+        className={
+          compact
+            ? 'mt-3 rounded-card border border-line bg-cream px-3 py-2 text-xs font-semibold text-primary-strong'
+            : 'mt-5 rounded-card border border-line bg-cream px-4 py-3 text-sm font-semibold text-primary-strong'
+        }
+      >
+        Couldn&apos;t load an image from this link
+      </p>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      data-testid="content-image"
+      onError={() => setFailedSrc(src)}
+      className={
+        compact
+          ? 'mt-3 max-h-36 w-full rounded-card border border-line bg-cream object-contain'
+          : 'mt-5 max-h-80 w-full rounded-card border border-line bg-cream object-contain'
+      }
+    />
+  );
 }
 
 /**
@@ -68,15 +112,11 @@ export function BlockRenderer({ block, compact = false }: BlockRendererProps) {
         {title ? <h2 className={headingClass}>{title}</h2> : null}
         {body ? <p className={bodyClass}>{body}</p> : null}
         {image_url ? (
-          <img
+          <ContentImage
+            key={image_url}
             src={image_url}
             alt={title || 'Content image'}
-            className={
-              compact
-                ? 'mt-3 max-h-36 w-full rounded-card border border-line object-cover'
-                : 'mt-5 max-h-80 w-full rounded-card border border-line object-cover'
-            }
-            loading="lazy"
+            compact={compact}
           />
         ) : null}
         {!hasText && !image_url ? (

@@ -42,6 +42,28 @@ function asText(value: unknown): string {
   return typeof value === 'string' ? value : '';
 }
 
+function ContentImage({ src, alt, present }: { src: string; alt: string; present: boolean }) {
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+
+  if (failedSrc === src) {
+    return null;
+  }
+
+  return (
+    <img
+      src={src}
+      alt={alt}
+      data-testid="content-image"
+      onError={() => setFailedSrc(src)}
+      className={
+        present
+          ? 'mx-auto mt-6 block max-h-[min(24rem,calc(100dvh_-_27rem))] w-auto max-w-full rounded-lg2 border-4 border-surface object-contain shadow-card'
+          : 'mx-auto mt-5 block max-h-[min(14rem,calc(100dvh_-_24rem))] w-auto max-w-full rounded-card border-2 border-surface object-contain shadow-soft'
+      }
+    />
+  );
+}
+
 /**
  * Full-screen stage for the public projection's current block. Present and
  * Participant share it so block content, colour, typography and transitions stay
@@ -118,15 +140,11 @@ export function PublicBlockCard({
           {title ? <h2 className={headingClass}>{title}</h2> : null}
           {body ? <p className={bodyClass}>{body}</p> : null}
           {imageUrl ? (
-            <img
+            <ContentImage
+              key={imageUrl}
               src={imageUrl}
               alt={title || 'Content image'}
-              className={
-                present
-                  ? 'mt-8 max-h-[42vh] w-full rounded-lg2 border-4 border-surface object-contain shadow-card'
-                  : 'mt-6 max-h-64 w-full rounded-card border-2 border-surface object-cover shadow-soft'
-              }
-              loading="lazy"
+              present={present}
             />
           ) : null}
           {!title && !body && !imageUrl ? (
