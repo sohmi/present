@@ -505,11 +505,11 @@ describe('Present screen', () => {
     expect(screen.getByTestId('present-battle-split')).toHaveAttribute('data-split', '54.00');
     expect(screen.getByTestId('present-battle-split').style.left).toBe('54%');
     expect(parseFloat(screen.getByTestId('present-battle-hp-fill-0').style.width)).toBeCloseTo(
-      98.2857,
+      99.3333,
       2,
     );
     expect(parseFloat(screen.getByTestId('present-battle-hp-fill-1').style.width)).toBeCloseTo(
-      97.1429,
+      98.8889,
       2,
     );
     expect(parseFloat(screen.getByTestId('present-battle-hp-trail-0').style.width)).toBeGreaterThan(
@@ -519,7 +519,7 @@ describe('Present screen', () => {
     act(() => vi.advanceTimersByTime(1000));
     expect(screen.getByTestId('present-battle-time-left')).toHaveTextContent('5');
     expect(parseFloat(screen.getByTestId('present-battle-hp-trail-0').style.width)).toBeCloseTo(
-      98.2857,
+      99.3333,
       2,
     );
     expect(screen.getByTestId('present-battle-time-left')).toHaveAttribute('data-urgent', 'true');
@@ -537,7 +537,7 @@ describe('Present screen', () => {
     expect(screen.getByTestId('present-battle-split')).toHaveAttribute('data-split', '58.00');
     expect(screen.getByTestId('present-battle-split').style.left).toBe('58%');
     expect(parseFloat(screen.getByTestId('present-battle-hp-fill-1').style.width)).toBeCloseTo(
-      96,
+      98.4444,
       2,
     );
     expect(screen.getByTestId('present-battle-score-0')).toHaveTextContent('7');
@@ -640,7 +640,7 @@ describe('Present screen', () => {
     expect(screen.getByTestId('present-battle-split')).toHaveAttribute('data-split', '60.00');
     expect(screen.getByTestId('present-battle-split').style.left).toBe('60%');
     expect(parseFloat(screen.getByTestId('present-battle-hp-fill-0').style.width)).toBeCloseTo(
-      97.3333,
+      98.963,
       2,
     );
     expect(screen.getByTestId('present-battle-hp-fill-1').style.width).toBe('0%');
@@ -707,11 +707,11 @@ describe('Present screen', () => {
     expect(screen.getByTestId('present-battle-split')).toHaveAttribute('data-split', '50.00');
     expect(screen.getByTestId('present-battle-split').style.left).toBe('50%');
     expect(parseFloat(screen.getByTestId('present-battle-hp-fill-0').style.width)).toBeCloseTo(
-      97.1429,
+      98.8889,
       2,
     );
     expect(parseFloat(screen.getByTestId('present-battle-hp-fill-1').style.width)).toBeCloseTo(
-      97.1429,
+      98.8889,
       2,
     );
 
@@ -834,7 +834,7 @@ describe('Present screen', () => {
     expect(screen.getByTestId('present-battle-split').style.left).toBe('40%');
     expect(screen.getByTestId('present-battle-hp-fill-0').style.width).toBe('0%');
     expect(parseFloat(screen.getByTestId('present-battle-hp-fill-1').style.width)).toBeCloseTo(
-      98.4762,
+      99.4074,
       2,
     );
     expect(screen.queryByTestId('present-battle-emoji-rain')).not.toBeInTheDocument();
@@ -889,7 +889,7 @@ describe('Present screen', () => {
     session.blocks[0].state = 'active';
     battle.phase = 'active';
     battle.remaining_ms = 20000;
-    battle.totals = [100, 90];
+    battle.totals = [500, 450];
     battle.participant_counts = [1, 1];
     session.revision = 2;
     act(() => socket.emit(mockApi.publicState('s-arena-fx')));

@@ -604,7 +604,7 @@ export function PresentBattle({ block, paused = false, onCountdownBeep }: Presen
     finalized && winnerSide !== null ? (winnerSide === 0 ? 1 : 0) : null;
 
   const participants = counts[0] + counts[1];
-  const expected = 70 * Math.max(1, Math.ceil(participants / 2));
+  const expected = 180 * Math.max(1, Math.ceil(participants / 2));
   const rawHp: [number, number] = [
     Math.max(8, 100 - (80 * rightTotal) / expected),
     Math.max(8, 100 - (80 * leftTotal) / expected),
