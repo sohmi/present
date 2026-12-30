@@ -150,6 +150,28 @@ const BATTLE_CSS = `
     animation: battle-super-flash-b 650ms ease-out both;
   }
 }
+
+@media (max-height: 700px) {
+  .battle-shell {
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+  }
+
+  .battle-tap-pad {
+    min-height: 0;
+    padding-top: 0.75rem;
+    padding-bottom: 0.75rem;
+  }
+
+  .battle-tap-emoji {
+    font-size: 5.75rem;
+  }
+
+  .battle-tap-label {
+    margin-top: 0.25rem;
+    font-size: 2.25rem;
+  }
+}
 `;
 
 interface ParticipantBattleProps {
@@ -760,10 +782,13 @@ export function ParticipantBattle({
                 } as CSSProperties
               }
             >
-              <span aria-hidden="true" className="text-[7.5rem] leading-none sm:text-[9rem]">
+              <span
+                aria-hidden="true"
+                className="battle-tap-emoji text-[7.5rem] leading-none sm:text-[9rem]"
+              >
                 {sideEmoji}
               </span>
-              <span className="battle-display mt-2 block text-5xl font-black leading-none sm:text-6xl">
+              <span className="battle-tap-label battle-display mt-2 block text-5xl font-black leading-none sm:text-6xl">
                 {padLabel}
               </span>
               {phase === 'grace' && serverRemaining !== null && !paused ? (
@@ -874,6 +899,12 @@ export function ParticipantBattle({
         >
           {resultTitle}
         </p>
+        <p
+          data-testid="battle-final-score"
+          className="battle-display mt-3 text-2xl font-black leading-tight text-white sm:text-3xl"
+        >
+          {`${emojis[0]} ${totals[0]} – ${totals[1]} ${emojis[1]}`}
+        </p>
         {selectedSide !== null ? (
           <p data-testid="battle-final-own" className="mt-4 text-sm font-semibold text-white/75">
             You backed {sideEmoji} · <span data-testid="battle-own-total">{displayedOwnTotal}</span>{' '}
@@ -901,7 +932,7 @@ export function ParticipantBattle({
         className="pointer-events-none absolute -bottom-28 -left-24 h-64 w-64 rounded-full bg-[#FFD23F] opacity-10 blur-3xl"
       />
 
-      <div className="relative z-10 mx-auto flex w-full max-w-xl flex-1 flex-col px-5 py-5 sm:px-8 sm:py-7">
+      <div className="battle-shell relative z-10 mx-auto flex w-full max-w-xl flex-1 flex-col px-5 py-5 sm:px-8 sm:py-7">
         <header className="mb-3">
           <p className="text-xs font-extrabold uppercase tracking-[0.22em] text-[#D7A8FF]">
             Emoji battle

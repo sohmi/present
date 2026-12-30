@@ -1435,11 +1435,10 @@ describe('participant emoji battle', () => {
     expect(screen.getByTestId('battle-result')).toBeInTheDocument();
     expect(screen.getByTestId('battle-phase')).toHaveTextContent('Final result');
     expect(screen.getByTestId('battle-winner')).toHaveTextContent('🔥 wins!');
+    expect(screen.getByTestId('battle-final-score')).toHaveTextContent('🔥 15 – 9 ❄️');
     expect(screen.getByTestId('battle-final-own')).toHaveTextContent('You backed 🔥 · 15 taps');
-    expect(screen.queryByTestId('battle-final-score')).not.toBeInTheDocument();
     expect(screen.queryByTestId('battle-score-value-0')).not.toBeInTheDocument();
     expect(screen.queryByTestId('battle-score-value-1')).not.toBeInTheDocument();
-    expect(screen.queryByText('9')).not.toBeInTheDocument();
     expect(screen.queryByTestId('battle-tap')).not.toBeInTheDocument();
     expect(screen.queryByTestId('battle-super')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /rematch/i })).not.toBeInTheDocument();
@@ -1692,6 +1691,7 @@ describe('participant emoji battle', () => {
     session.revision = 5;
     act(() => socket.emit(mockApi.publicState('s-super')));
     expect(screen.getByTestId('battle-result')).toBeInTheDocument();
+    expect(screen.getByTestId('battle-final-score')).toHaveTextContent('🐝 40 – 4 🐞');
     expect(screen.queryByTestId('battle-super')).not.toBeInTheDocument();
     expect(screen.queryByTestId('battle-tap')).not.toBeInTheDocument();
     vi.useRealTimers();
@@ -1771,7 +1771,7 @@ describe('participant emoji battle', () => {
     act(() => socket.emit(mockApi.publicState('s-tie')));
     expect(screen.getByTestId('battle-result')).toBeInTheDocument();
     expect(screen.getByTestId('battle-winner')).toHaveTextContent("It's a tie!");
-    expect(screen.queryByTestId('battle-final-score')).not.toBeInTheDocument();
+    expect(screen.getByTestId('battle-final-score')).toHaveTextContent('⭐ 1 – 1 🌙');
     expect(screen.queryByTestId('battle-score-value-0')).not.toBeInTheDocument();
     expect(screen.queryByTestId('battle-score-value-1')).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: /rematch/i })).not.toBeInTheDocument();
@@ -1830,10 +1830,9 @@ describe('participant emoji battle', () => {
     act(() => socket.emit(mockApi.publicState('s-watch')));
     expect(screen.getByTestId('battle-result')).toBeInTheDocument();
     expect(screen.getByTestId('battle-winner')).toHaveTextContent('🦁 wins!');
+    expect(screen.getByTestId('battle-final-score')).toHaveTextContent('🐯 0 – 4 🦁');
     expect(screen.queryByTestId('battle-final-own')).not.toBeInTheDocument();
-    expect(screen.queryByTestId('battle-final-score')).not.toBeInTheDocument();
     expect(screen.queryByTestId('battle-score-value-0')).not.toBeInTheDocument();
     expect(screen.queryByTestId('battle-score-value-1')).not.toBeInTheDocument();
-    expect(screen.queryByText('4')).not.toBeInTheDocument();
   });
 });

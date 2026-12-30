@@ -1,10 +1,19 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Page } from '@playwright/test';
 
-test('host publishes an emoji battle, phones tap with a mid-round refresh, and every screen agrees on the winner', async ({
-  page,
-  browser,
-}) => {
-  test.setTimeout(75_000);
+interface BattleSetup {
+  phoneA: Page;
+  phoneB: Page;
+  presentPage: Page;
+  pageErrors: string[];
+  consoleErrors: string[];
+  close: () => Promise<void>;
+}
+
+async function setupBattle(
+  page: Page,
+  browser: Browser,
+  phoneViewport: { width: number; height: number } = { width: 390, height: 844 },
+): Promise<BattleSetup> {
   const pageErrors: string[] = [];
   const consoleErrors: string[] = [];
   const watch = (target: Page) => {
@@ -72,11 +81,11 @@ test('host publishes an emoji battle, phones tap with a mid-round refresh, and e
   // Two phone-sized players join and pick opposite sides.
   const phoneAContext = await browser.newContext({
     baseURL: baseUrl,
-    viewport: { width: 390, height: 844 },
+    viewport: phoneViewport,
   });
   const phoneBContext = await browser.newContext({
     baseURL: baseUrl,
-    viewport: { width: 390, height: 844 },
+    viewport: phoneViewport,
   });
   const phoneA = await phoneAContext.newPage();
   const phoneB = await phoneBContext.newPage();
@@ -119,6 +128,52 @@ test('host publishes an emoji battle, phones tap with a mid-round refresh, and e
   await expect(phoneA.getByTestId('battle-tap')).toContainText('🐸');
   await expect(phoneB.getByTestId('battle-tap')).toContainText('🐙');
 
+  return {
+    phoneA,
+    phoneB,
+    presentPage,
+    pageErrors,
+    consoleErrors,
+    close: async () => {
+      await phoneAContext.close();
+      await phoneBContext.close();
+      await presentPage.close();
+    },
+  };
+}
+
+function expectNoPageErrors(pageErrors: string[], consoleErrors: string[]): void {
+  expect(pageErrors).toEqual([]);
+  // Signed-out probes to /auth/me and /participant/me return 401; no other console errors are allowed.
+  expect(
+    consoleErrors.filter(
+      (message) =>
+        !message.includes('Failed to load resource: the server responded with a status of 401'),
+    ),
+  ).toEqual([]);
+}
+
+async function expectNoScroll(page: Page): Promise<void> {
+  const metrics = await page.evaluate(() => ({
+    viewportHeight: window.innerHeight,
+    viewportWidth: window.innerWidth,
+    documentHeight: Math.max(document.documentElement.scrollHeight, document.body.scrollHeight),
+    documentWidth: Math.max(document.documentElement.scrollWidth, document.body.scrollWidth),
+  }));
+  expect(metrics.documentHeight).toBeLessThanOrEqual(metrics.viewportHeight);
+  expect(metrics.documentWidth).toBeLessThanOrEqual(metrics.viewportWidth);
+}
+
+test('host publishes an emoji battle, phones tap with a mid-round refresh, and every screen agrees on the winner', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(75_000);
+  const { phoneA, phoneB, presentPage, pageErrors, consoleErrors, close } = await setupBattle(
+    page,
+    browser,
+  );
+
   for (let tap = 0; tap < 6; tap += 1) {
     await phoneA.getByTestId('battle-tap').click();
   }
@@ -140,6 +195,7 @@ test('host publishes an emoji battle, phones tap with a mid-round refresh, and e
   await expect(phoneA.getByText('🐸 Side A')).toBeVisible();
   await expect(phoneA.getByTestId('battle-own-total')).toHaveText('6');
   await expect(phoneA.getByTestId('battle-score-value-1')).toHaveCount(0);
+  await expect(phoneA.getByTestId('battle-final-score')).toHaveCount(0);
   await expect(phoneA.getByTestId('battle-tap')).toBeEnabled();
   await expect(phoneA.getByTestId('battle-tap')).toContainText('🐸');
 
@@ -182,22 +238,52 @@ test('host publishes an emoji battle, phones tap with a mid-round refresh, and e
   ] as const) {
     await expect(phone.getByTestId('battle-result')).toBeVisible({ timeout: 10_000 });
     await expect(phone.getByTestId('battle-winner')).toHaveText('🐸 wins!');
-    await expect(phone.getByTestId('battle-final-score')).toHaveCount(0);
-    await expect(phone.getByTestId('battle-result')).not.toContainText('8 – 4');
+    await expect(phone.getByTestId('battle-final-score')).toHaveText('🐸 8 – 4 🐙');
     await expect(phone.getByTestId('battle-own-total')).toHaveText(ownTotal);
     await expect(phone.getByTestId('battle-final-own')).toContainText(finalOwn);
   }
 
-  await phoneAContext.close();
-  await phoneBContext.close();
-  await presentPage.close();
+  await close();
+  expectNoPageErrors(pageErrors, consoleErrors);
+});
 
-  expect(pageErrors).toEqual([]);
-  // Signed-out probes to /auth/me and /participant/me return 401; no other console errors are allowed.
-  expect(
-    consoleErrors.filter(
-      (message) =>
-        !message.includes('Failed to load resource: the server responded with a status of 401'),
-    ),
-  ).toEqual([]);
+test('phone SUPER total, a lead change, and uncluttered battle screens', async ({
+  page,
+  browser,
+}) => {
+  test.setTimeout(90_000);
+  const { phoneA, phoneB, presentPage, pageErrors, consoleErrors, close } = await setupBattle(
+    page,
+    browser,
+    { width: 360, height: 640 },
+  );
+
+  // Phone A taps 30 times, fires SUPER, and brings its total to 40 on both screens.
+  for (let tap = 0; tap < 30; tap += 1) {
+    await phoneA.getByTestId('battle-tap').click();
+  }
+  await expect(phoneA.getByTestId('battle-own-total')).toHaveText('30');
+  await expect(phoneA.getByTestId('battle-super')).toBeEnabled();
+  await phoneA.getByTestId('battle-super').click({ force: true });
+  await expect(phoneA.getByTestId('battle-own-total')).toHaveText('40');
+  await expect(presentPage.getByTestId('present-battle-score-0')).toHaveText('40');
+  await expect(phoneA.getByTestId('battle-final-score')).toHaveCount(0);
+
+  // Phone B then overtakes 40; the big screen calls out the new leader.
+  for (let tap = 0; tap < 41; tap += 1) {
+    await phoneB.getByTestId('battle-tap').click();
+  }
+  await expect(phoneB.getByTestId('battle-own-total')).toHaveText('41');
+  await expect(presentPage.getByTestId('present-battle-score-1')).toHaveText('41');
+  await expect(presentPage.getByTestId('present-battle-lead')).toContainText('🐙 TAKES THE LEAD!');
+
+  // The phone battle screen fits 360x640 and the present page fits both big-screen sizes.
+  await expectNoScroll(phoneA);
+  await presentPage.setViewportSize({ width: 1280, height: 720 });
+  await expectNoScroll(presentPage);
+  await presentPage.setViewportSize({ width: 1920, height: 1080 });
+  await expectNoScroll(presentPage);
+
+  await close();
+  expectNoPageErrors(pageErrors, consoleErrors);
 });

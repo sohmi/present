@@ -798,7 +798,9 @@ export function PresentBattle({ block, paused = false, onCountdownBeep }: Presen
     const nextLeader: Side | null =
       leftTotal === rightTotal ? null : leftTotal > rightTotal ? 0 : 1;
     const previousLeader = previousLeaderRef.current;
-    previousLeaderRef.current = nextLeader;
+    if (nextLeader !== null) {
+      previousLeaderRef.current = nextLeader;
+    }
     if (
       paused ||
       nextLeader === null ||
