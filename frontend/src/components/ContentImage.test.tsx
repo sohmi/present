@@ -36,6 +36,8 @@ describe('content block images', () => {
     const { rerender } = render(<BlockRenderer block={contentBlock} compact />);
     const image = screen.getByRole('img', { name: 'Agenda' });
     expect(image).toHaveAttribute('src', 'https://example.com/agenda.png');
+    expect(image).toHaveAttribute('decoding', 'async');
+    expect(image).toHaveAttribute('referrerpolicy', 'no-referrer');
     expect(image).toHaveClass('object-contain', 'max-h-36');
 
     fireEvent.error(image);
@@ -74,6 +76,8 @@ describe('content block images', () => {
       render(<PublicBlockCard block={publicContentBlock} state={state} variant={variant} />);
       const image = screen.getByRole('img', { name: 'Agenda' });
       expect(image).toHaveAttribute('src', 'https://example.com/agenda.png');
+      expect(image).toHaveAttribute('decoding', 'async');
+      expect(image).toHaveAttribute('referrerpolicy', 'no-referrer');
       expect(image).toHaveClass('object-contain', 'max-w-full');
 
       fireEvent.error(image);

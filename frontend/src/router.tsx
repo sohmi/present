@@ -1,17 +1,19 @@
+import { Suspense, type ReactNode } from 'react';
 import { createBrowserRouter, type RouteObject } from 'react-router-dom';
 
 import { GuestOnly, RequireAuth } from './components/RequireAuth';
+import { RouteFallback } from './components/RouteFallback';
+import { ControlRoom, Editor, Join, Participant, Present } from './lazyPages';
 import { Landing } from './pages/Landing';
 import { NotFound } from './pages/NotFound';
 import { Login } from './pages/auth/Login';
 import { Signup } from './pages/auth/Signup';
 import { Dashboard } from './pages/dashboard/Dashboard';
-import { Editor } from './pages/editor/Editor';
 import { Preview } from './pages/editor/Preview';
-import { Join } from './pages/participant/Join';
-import { Participant } from './pages/participant/Participant';
-import { ControlRoom } from './pages/session/ControlRoom';
-import { Present } from './pages/session/Present';
+
+function deferred(element: ReactNode) {
+  return <Suspense fallback={<RouteFallback />}>{element}</Suspense>;
+}
 
 export const routes: RouteObject[] = [
   {
@@ -20,15 +22,15 @@ export const routes: RouteObject[] = [
   },
   {
     path: '/join',
-    element: <Join />,
+    element: deferred(<Join />),
   },
   {
     path: '/s/:code',
-    element: <Join />,
+    element: deferred(<Join />),
   },
   {
     path: '/participant',
-    element: <Participant />,
+    element: deferred(<Participant />),
   },
   {
     element: <GuestOnly />,
@@ -52,7 +54,7 @@ export const routes: RouteObject[] = [
       },
       {
         path: '/experiences/:id/editor',
-        element: <Editor />,
+        element: deferred(<Editor />),
       },
       {
         path: '/experiences/:id/preview',
@@ -60,11 +62,11 @@ export const routes: RouteObject[] = [
       },
       {
         path: '/sessions/:id/control',
-        element: <ControlRoom />,
+        element: deferred(<ControlRoom />),
       },
       {
         path: '/sessions/:id/present',
-        element: <Present />,
+        element: deferred(<Present />),
       },
     ],
   },

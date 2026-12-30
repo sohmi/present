@@ -395,10 +395,14 @@ Keep the backend running as a single worker. The Vite proxy forwards `/ws` with 
 
 ## Tests, lint, and formatting
 
+GitHub Actions runs the same checks on every push and pull request (`.github/workflows/ci.yml`): Ruff, formatting, mypy, pytest, and Alembic for the backend; Vitest, ESLint, Prettier, TypeScript, build, and Playwright Chromium E2E for the frontend (with backend dependencies installed for the E2E server). Playwright diagnostics upload on failure.
+
+The frontend keeps the landing, auth, dashboard, and preview routes eager while lazy-loading Join, Participant, Editor, Control Room, and Present. That keeps `@dnd-kit`, the QR renderer, and the battle/session screens out of the initial bundle; a shared Suspense fallback covers chunk loading.
+
 ### Backend (from `backend/`, venv active)
 
 ```powershell
-pytest                                   # 166 tests (M0–M5 + emoji_battle)
+pytest                                   # 167 tests (M0–M5 + emoji_battle)
 ruff check .
 ruff format --check .
 mypy
@@ -433,7 +437,7 @@ Each API test runs against a fresh temporary SQLite database migrated to head an
 ### Frontend (from `frontend/`)
 
 ```powershell
-npm test              # 109 Vitest tests across 17 files (jsdom)
+npm test              # 118 Vitest tests across 19 files (jsdom)
 npm run lint          # ESLint
 npm run format:check  # Prettier
 npm run typecheck     # tsc --noEmit

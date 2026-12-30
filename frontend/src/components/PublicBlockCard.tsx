@@ -59,6 +59,8 @@ function ContentImage({ src, alt, present }: { src: string; alt: string; present
         src={src}
         alt={alt}
         data-testid="content-image"
+        decoding="async"
+        referrerPolicy="no-referrer"
         onError={() => setFailedSrc(src)}
         className={
           present

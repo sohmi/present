@@ -22,9 +22,12 @@ describe('frontend shell', () => {
       '/signup',
     );
 
-    for (const block of ['Welcome', 'Content', 'Poll']) {
+    for (const block of ['Welcome', 'Content', 'Poll', 'Emoji battle']) {
       expect(screen.getAllByText(block).length).toBeGreaterThan(0);
     }
+    expect(
+      screen.getByRole('heading', { level: 2, name: /four building blocks/i }),
+    ).toBeInTheDocument();
     for (const status of ['Lobby', 'Live', 'Paused', 'Ended']) {
       expect(screen.getAllByText(status).length).toBeGreaterThan(0);
     }

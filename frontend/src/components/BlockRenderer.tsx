@@ -46,6 +46,8 @@ function ContentImage({ src, alt, compact }: { src: string; alt: string; compact
       src={src}
       alt={alt}
       data-testid="content-image"
+      decoding="async"
+      referrerPolicy="no-referrer"
       onError={() => setFailedSrc(src)}
       className={
         compact

@@ -24,6 +24,13 @@ const blockTokens = [
     dotClass: 'bg-green',
     cardClass: 'border-t-green',
   },
+  {
+    name: 'Emoji battle',
+    role: 'Turns the room into two teams with a live tap clash',
+    chipClass: 'bg-purple-soft text-purple-ink',
+    dotClass: 'bg-purple',
+    cardClass: 'border-t-purple',
+  },
 ] as const;
 
 const statusTokens = [
@@ -87,8 +94,8 @@ export function Landing() {
             Run a live session people can join in seconds.
           </h1>
           <p className="mt-5 max-w-xl text-lg leading-relaxed text-ink-muted">
-            Build a reusable experience from welcome, content, and poll blocks. Share one short
-            code, follow along together, and reveal results when the room is ready.
+            Build a reusable experience from welcome, content, poll, and emoji battle blocks. Share
+            one short code, follow along together, and reveal results when the room is ready.
           </p>
           <div className="mt-8 flex flex-wrap gap-3">
             <Link
@@ -162,7 +169,7 @@ export function Landing() {
                 <span className="rounded-pill bg-primary-soft px-3 py-1 text-xs font-bold text-primary-strong">
                   Welcome
                 </span>
-                <span className="text-xs font-semibold text-ink-muted">Block 1 of 3</span>
+                <span className="text-xs font-semibold text-ink-muted">Block 1 of 4</span>
               </div>
               <h2 className="mt-3 font-display text-xl font-bold">Welcome to the session</h2>
               <p className="mt-1.5 text-sm leading-relaxed text-ink-muted">
@@ -189,14 +196,14 @@ export function Landing() {
             Block colours
           </p>
           <h2 id="blocks-heading" className="mt-2 text-3xl font-extrabold">
-            Three building blocks, one clear visual language
+            Four building blocks, one clear visual language
           </h2>
           <p className="mt-2 text-ink-muted">
             The same colour cues appear in the editor, control room, Present screen, and phone.
           </p>
         </div>
 
-        <ul className="mt-6 grid gap-4 sm:grid-cols-3">
+        <ul className="mt-6 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           {blockTokens.map((block) => (
             <li
               key={block.name}
@@ -263,7 +270,7 @@ export function Landing() {
       <footer className="border-t border-line bg-surface">
         <div className="mx-auto flex w-full max-w-shell flex-col gap-2 px-5 py-6 text-sm text-ink-muted sm:flex-row sm:items-center sm:justify-between sm:px-8">
           <p>Working title placeholder · product name still open.</p>
-          <p>Live voting &amp; results · Vite + React + TypeScript + Tailwind</p>
+          <p>Live voting, results &amp; team battles · Vite + React + TypeScript + Tailwind</p>
         </div>
       </footer>
     </div>
