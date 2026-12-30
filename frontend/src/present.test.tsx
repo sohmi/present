@@ -465,10 +465,13 @@ describe('Present screen', () => {
     expect(screen.getByTestId('present-battle-side-1')).toHaveTextContent('🐙');
     expect(screen.getByTestId('present-battle-score-0')).toHaveTextContent('0');
     expect(screen.getByTestId('present-battle-score-1')).toHaveTextContent('0');
+    expect(screen.getByTestId('present-battle-waiting')).toHaveTextContent('VS');
     expect(screen.getByTestId('present-battle-waiting')).toHaveTextContent('Pick your side!');
-    expect(screen.getByTestId('present-battle-tug-fill-0').style.width).toBe('50%');
-    expect(screen.getByTestId('present-battle-tug-fill-1').style.width).toBe('50%');
-    expect(screen.getByTestId('present-battle-tug-marker').style.left).toBe('50%');
+    expect(screen.getByTestId('present-battle-split')).toHaveAttribute('data-split', '50.00');
+    expect(screen.getByTestId('present-battle-split').style.left).toBe('50%');
+    expect(parseFloat(screen.getByTestId('present-battle-hp-fill-0').style.width)).toBeCloseTo(100);
+    expect(parseFloat(screen.getByTestId('present-battle-hp-fill-1').style.width)).toBeCloseTo(100);
+    expect(screen.getAllByTestId('present-battle-fx')).toHaveLength(60);
 
     const session = mockApi.sessions[0];
     const battle = session.battles['battle-1'];
@@ -499,12 +502,26 @@ describe('Present screen', () => {
     expect(screen.getByTestId('present-battle-time-left')).toHaveAttribute('data-urgent', 'false');
     expect(screen.getByTestId('present-battle-score-0')).toHaveTextContent('5');
     expect(screen.getByTestId('present-battle-score-1')).toHaveTextContent('3');
-    expect(screen.getByTestId('present-battle-tug-fill-0').style.width).toBe('62.5%');
-    expect(screen.getByTestId('present-battle-tug-fill-1').style.width).toBe('37.5%');
-    expect(screen.getByTestId('present-battle-tug-marker').style.left).toBe('62.5%');
+    expect(screen.getByTestId('present-battle-split')).toHaveAttribute('data-split', '54.00');
+    expect(screen.getByTestId('present-battle-split').style.left).toBe('54%');
+    expect(parseFloat(screen.getByTestId('present-battle-hp-fill-0').style.width)).toBeCloseTo(
+      98.2857,
+      2,
+    );
+    expect(parseFloat(screen.getByTestId('present-battle-hp-fill-1').style.width)).toBeCloseTo(
+      97.1429,
+      2,
+    );
+    expect(parseFloat(screen.getByTestId('present-battle-hp-trail-0').style.width)).toBeGreaterThan(
+      parseFloat(screen.getByTestId('present-battle-hp-fill-0').style.width),
+    );
 
     act(() => vi.advanceTimersByTime(1000));
     expect(screen.getByTestId('present-battle-time-left')).toHaveTextContent('5');
+    expect(parseFloat(screen.getByTestId('present-battle-hp-trail-0').style.width)).toBeCloseTo(
+      98.2857,
+      2,
+    );
     expect(screen.getByTestId('present-battle-time-left')).toHaveAttribute('data-urgent', 'true');
     expect(screen.getByTestId('present-battle-time-left')).toHaveClass(
       'text-[#FF5C8A]',
@@ -517,12 +534,11 @@ describe('Present screen', () => {
     battle.remaining_ms = 5000;
     session.revision = 4;
     act(() => socket.emit(mockApi.publicState('b1')));
-    expect(screen.getByTestId('present-battle-tug-fill-0').style.width).toBe('70%');
-    expect(screen.getByTestId('present-battle-tug-fill-1').style.width).toBe('30%');
-    expect(screen.getByTestId('present-battle-tug-marker').style.left).toBe('70%');
-    expect(screen.getByTestId('present-battle-tug')).toHaveAttribute(
-      'aria-label',
-      'Tug of war: 🐸 7, 🐙 3',
+    expect(screen.getByTestId('present-battle-split')).toHaveAttribute('data-split', '58.00');
+    expect(screen.getByTestId('present-battle-split').style.left).toBe('58%');
+    expect(parseFloat(screen.getByTestId('present-battle-hp-fill-1').style.width)).toBeCloseTo(
+      96,
+      2,
     );
     expect(screen.getByTestId('present-battle-score-0')).toHaveTextContent('7');
 
@@ -548,6 +564,7 @@ describe('Present screen', () => {
     session.revision = 7;
     act(() => socket.emit(mockApi.publicState('b1')));
     expect(stage).toHaveAttribute('data-phase', 'grace');
+    expect(screen.getByTestId('present-battle-active')).toHaveTextContent('TIME!');
     expect(screen.getByTestId('present-battle-time-left')).toHaveTextContent('1');
     expect(screen.getByTestId('present-battle-time-left')).toHaveAttribute('data-urgent', 'true');
     vi.useRealTimers();
@@ -605,19 +622,29 @@ describe('Present screen', () => {
     act(() => socket.emit(mockApi.publicState('b2')));
 
     expect(screen.getByTestId('present-battle-result')).toBeInTheDocument();
+    expect(screen.getByTestId('present-battle-ko')).toHaveTextContent('K.O.!');
     expect(screen.getByTestId('present-battle-winner')).toHaveTextContent('🐸 wins!');
     expect(screen.getByTestId('present-battle-winner')).toHaveClass('reveal-winner-pop');
     expect(screen.getByTestId('present-battle-final-score')).toHaveTextContent('🐸 12 – 7 🐙');
     expect(screen.getByTestId('present-battle-score-0')).toHaveTextContent('12');
     expect(screen.getByTestId('present-battle-score-1')).toHaveTextContent('7');
     expect(screen.getByTestId('present-battle-side-0')).toHaveAttribute('data-winner', 'true');
+    expect(screen.getByTestId('present-battle-side-0')).not.toHaveAttribute('data-fallen');
     expect(screen.getByTestId('present-battle-side-1')).not.toHaveAttribute('data-winner');
+    expect(screen.getByTestId('present-battle-side-1')).toHaveAttribute('data-fallen', 'true');
     expect(
       within(screen.getByTestId('present-battle-side-0')).getByText('Winner'),
     ).toBeInTheDocument();
-    expect(screen.getByTestId('present-battle-tug-fill-0').style.width).toBe('63.2%');
-    expect(screen.getByTestId('present-battle-tug-fill-1').style.width).toBe('36.8%');
-    expect(screen.getByTestId('present-battle-tug-marker').style.left).toBe('63.2%');
+    expect(screen.getByTestId('present-battle-crown-0')).toBeInTheDocument();
+    expect(screen.queryByTestId('present-battle-crown-1')).not.toBeInTheDocument();
+    expect(screen.getByTestId('present-battle-split')).toHaveAttribute('data-split', '60.00');
+    expect(screen.getByTestId('present-battle-split').style.left).toBe('60%');
+    expect(parseFloat(screen.getByTestId('present-battle-hp-fill-0').style.width)).toBeCloseTo(
+      97.3333,
+      2,
+    );
+    expect(screen.getByTestId('present-battle-hp-fill-1').style.width).toBe('0%');
+    expect(screen.getByTestId('present-battle-emoji-rain')).toHaveTextContent('🐸');
     const confetti = screen.getByTestId('present-battle-confetti');
     expect(confetti).toHaveAttribute('aria-hidden', 'true');
     expect(confetti.querySelectorAll('.confetti-piece').length).toBeGreaterThan(0);
@@ -665,6 +692,7 @@ describe('Present screen', () => {
     act(() => socket.open());
     act(() => socket.emit(mockApi.publicState('b3')));
 
+    expect(screen.getByTestId('present-battle-big-word')).toHaveTextContent('TIME!');
     expect(screen.getByTestId('present-battle-winner')).toHaveTextContent("It's a tie!");
     expect(screen.getByTestId('present-battle-tie')).toHaveTextContent(
       'Both sides matched each other tap for tap.',
@@ -672,9 +700,20 @@ describe('Present screen', () => {
     expect(screen.getByTestId('present-battle-final-score')).toHaveTextContent('⭐ 5 – 5 🌙');
     expect(screen.queryByTestId('present-battle-confetti')).not.toBeInTheDocument();
     expect(document.querySelector('[data-winner="true"]')).toBeNull();
-    expect(screen.getByTestId('present-battle-tug-fill-0').style.width).toBe('50%');
-    expect(screen.getByTestId('present-battle-tug-fill-1').style.width).toBe('50%');
-    expect(screen.getByTestId('present-battle-tug-marker').style.left).toBe('50%');
+    expect(screen.getByTestId('present-battle-side-0')).not.toHaveAttribute('data-fallen');
+    expect(screen.getByTestId('present-battle-side-1')).not.toHaveAttribute('data-fallen');
+    expect(screen.queryByTestId('present-battle-crown-0')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('present-battle-crown-1')).not.toBeInTheDocument();
+    expect(screen.getByTestId('present-battle-split')).toHaveAttribute('data-split', '50.00');
+    expect(screen.getByTestId('present-battle-split').style.left).toBe('50%');
+    expect(parseFloat(screen.getByTestId('present-battle-hp-fill-0').style.width)).toBeCloseTo(
+      97.1429,
+      2,
+    );
+    expect(parseFloat(screen.getByTestId('present-battle-hp-fill-1').style.width)).toBeCloseTo(
+      97.1429,
+      2,
+    );
 
     const session = mockApi.sessions[0];
     const battle = session.battles['battle-1'];
@@ -692,8 +731,10 @@ describe('Present screen', () => {
     expect(screen.getByTestId('present-battle-final-score')).toHaveTextContent('⭐ 0 – 0 🌙');
     expect(screen.getByTestId('present-battle-score-0')).toHaveTextContent('0');
     expect(screen.getByTestId('present-battle-score-1')).toHaveTextContent('0');
-    expect(screen.getByTestId('present-battle-tug-fill-0').style.width).toBe('50%');
-    expect(screen.getByTestId('present-battle-tug-marker').style.left).toBe('50%');
+    expect(screen.getByTestId('present-battle-split')).toHaveAttribute('data-split', '50.00');
+    expect(screen.getByTestId('present-battle-split').style.left).toBe('50%');
+    expect(parseFloat(screen.getByTestId('present-battle-hp-fill-0').style.width)).toBeCloseTo(100);
+    expect(parseFloat(screen.getByTestId('present-battle-hp-fill-1').style.width)).toBeCloseTo(100);
     expect(screen.queryByTestId('present-battle-confetti')).not.toBeInTheDocument();
   });
 
@@ -755,12 +796,19 @@ describe('Present screen', () => {
     expect(timeLeft).toHaveClass('text-[#FF5C8A]');
     expect(timeLeft).not.toHaveClass('present-battle-urgent');
     expect(screen.getByText('Final seconds!')).toBeInTheDocument();
-    expect(screen.getByTestId('present-battle-tug-fill-0')).toHaveClass(
+    expect(screen.getByTestId('present-battle-hp-fill-0')).toHaveClass(
       'motion-reduce:transition-none',
     );
-    expect(screen.getByTestId('present-battle-tug-marker')).toHaveClass(
+    expect(screen.getByTestId('present-battle-hp-trail-0')).toHaveClass(
       'motion-reduce:transition-none',
     );
+    expect(
+      screen
+        .getAllByTestId('present-battle-fx')
+        .every((fx) => fx.getAttribute('data-kind') === 'idle'),
+    ).toBe(true);
+    expect(document.querySelector('.present-fighter-bob')).toBeNull();
+    expect(document.querySelector('.present-arena-spin')).toBeNull();
     const battleCss =
       document.querySelector('[data-testid="present-battle"] style')?.textContent ?? '';
     expect(battleCss).toContain('prefers-reduced-motion: reduce');
@@ -780,10 +828,195 @@ describe('Present screen', () => {
     expect(screen.getByTestId('present-battle-winner')).not.toHaveClass('reveal-winner-pop');
     expect(screen.getByTestId('present-battle-final-score')).toHaveTextContent('🐸 4 – 9 🦊');
     expect(screen.getByTestId('present-battle-side-1')).toHaveAttribute('data-winner', 'true');
-    expect(screen.getByTestId('present-battle-tug-fill-0').style.width).toBe('30.8%');
-    expect(screen.getByTestId('present-battle-tug-fill-1').style.width).toBe('69.2%');
-    expect(screen.getByTestId('present-battle-tug-marker').style.left).toBe('30.8%');
+    expect(screen.getByTestId('present-battle-side-0')).toHaveAttribute('data-fallen', 'true');
+    expect(screen.getByTestId('present-battle-crown-1')).toBeInTheDocument();
+    expect(screen.getByTestId('present-battle-split')).toHaveAttribute('data-split', '40.00');
+    expect(screen.getByTestId('present-battle-split').style.left).toBe('40%');
+    expect(screen.getByTestId('present-battle-hp-fill-0').style.width).toBe('0%');
+    expect(parseFloat(screen.getByTestId('present-battle-hp-fill-1').style.width)).toBeCloseTo(
+      98.4762,
+      2,
+    );
+    expect(screen.queryByTestId('present-battle-emoji-rain')).not.toBeInTheDocument();
     expect(screen.queryByTestId('present-battle-confetti')).not.toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
+  it('spreads score increases into capped projectiles from a fixed pool and clamps HP and split', async () => {
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 's-arena-fx',
+          experience_title: 'Projectile Arena',
+          status: 'live',
+          join_code: 'PROJ01',
+          revision: 1,
+          current_block_id: 'battle-1',
+          blocks: [
+            {
+              id: 'battle-1',
+              type: 'emoji_battle',
+              position: 0,
+              state: 'open',
+              config: { title: 'Frogs vs Octopuses', emojis: ['🐸', '🐙'] },
+              battle: {
+                phase: 'open',
+                remaining_ms: null,
+                totals: [0, 0],
+                participant_counts: [1, 1],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/s-arena-fx/present']);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('present-join-code')).toHaveTextContent('PROJ01'),
+    );
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s-arena-fx')));
+    expect(screen.getAllByTestId('present-battle-fx')).toHaveLength(60);
+
+    const session = mockApi.sessions[0];
+    const battle = session.battles['battle-1'];
+    vi.useFakeTimers();
+    session.blocks[0].state = 'active';
+    battle.phase = 'active';
+    battle.remaining_ms = 20000;
+    battle.totals = [100, 90];
+    battle.participant_counts = [1, 1];
+    session.revision = 2;
+    act(() => socket.emit(mockApi.publicState('s-arena-fx')));
+
+    expect(screen.getByTestId('present-battle-hp-fill-0').style.width).toBe('8%');
+    expect(screen.getByTestId('present-battle-hp-fill-1').style.width).toBe('8%');
+    expect(screen.getByTestId('present-battle-split')).toHaveAttribute('data-split', '54.21');
+    expect(screen.getByTestId('present-battle-side-0')).toHaveAttribute('data-fx', 'lunge');
+    expect(screen.getByTestId('present-battle-side-1')).toHaveAttribute('data-fx', 'lunge');
+
+    act(() => vi.advanceTimersByTime(1));
+    expect(document.querySelectorAll('[data-kind="projectile"][data-team="0"]')).toHaveLength(1);
+    expect(document.querySelectorAll('[data-kind="projectile"][data-team="1"]')).toHaveLength(1);
+
+    act(() => vi.advanceTimersByTime(416));
+    expect(document.querySelectorAll('[data-kind="projectile"][data-team="0"]')).toHaveLength(6);
+    expect(document.querySelectorAll('[data-kind="projectile"][data-team="1"]')).toHaveLength(6);
+    expect(document.querySelectorAll('[data-kind="burst"]')).toHaveLength(0);
+
+    act(() => vi.advanceTimersByTime(20));
+    expect(document.querySelectorAll('[data-kind="burst"]')).toHaveLength(2);
+    expect(document.querySelectorAll('[data-kind="projectile"][data-team="0"]')).toHaveLength(5);
+    expect(document.querySelectorAll('[data-kind="projectile"][data-team="1"]')).toHaveLength(5);
+
+    act(() => vi.advanceTimersByTime(1000));
+    expect(
+      screen
+        .getAllByTestId('present-battle-fx')
+        .every((fx) => fx.getAttribute('data-kind') === 'idle'),
+    ).toBe(true);
+    expect(screen.getAllByTestId('present-battle-fx')).toHaveLength(60);
+    vi.useRealTimers();
+  });
+
+  it('announces a lead change at most once every three seconds and sequences TIME! into DRAW!', async () => {
+    const mockApi = new MockApi({
+      user: makeUser(),
+      sessions: [
+        {
+          id: 's-arena-lead',
+          experience_title: 'Lead Arena',
+          status: 'live',
+          join_code: 'LEAD01',
+          revision: 1,
+          current_block_id: 'battle-1',
+          blocks: [
+            {
+              id: 'battle-1',
+              type: 'emoji_battle',
+              position: 0,
+              state: 'open',
+              config: { title: 'Frogs vs Octopuses', emojis: ['🐸', '🐙'] },
+              battle: {
+                phase: 'open',
+                remaining_ms: null,
+                totals: [0, 0],
+                participant_counts: [1, 1],
+              },
+            },
+          ],
+        },
+      ],
+    });
+    installGlobals(mockApi);
+    renderApp(['/sessions/s-arena-lead/present']);
+
+    await waitFor(() =>
+      expect(screen.getByTestId('present-join-code')).toHaveTextContent('LEAD01'),
+    );
+    await waitFor(() => expect(MockWebSocket.instances).toHaveLength(1));
+    const socket = MockWebSocket.latest();
+    act(() => socket.open());
+    act(() => socket.emit(mockApi.publicState('s-arena-lead')));
+    const session = mockApi.sessions[0];
+    const battle = session.battles['battle-1'];
+    vi.useFakeTimers();
+
+    session.blocks[0].state = 'active';
+    battle.phase = 'active';
+    battle.remaining_ms = 20000;
+    battle.totals = [0, 0];
+    battle.participant_counts = [1, 1];
+    session.revision = 2;
+    act(() => socket.emit(mockApi.publicState('s-arena-lead')));
+
+    battle.totals = [1, 0];
+    session.revision = 3;
+    act(() => socket.emit(mockApi.publicState('s-arena-lead')));
+    expect(screen.queryByTestId('present-battle-lead')).not.toBeInTheDocument();
+    expect(screen.getByTestId('present-battle-side-0')).toHaveAttribute('data-fx', 'lunge');
+    expect(screen.getByTestId('present-battle-side-1')).toHaveAttribute('data-fx', 'flinch');
+    act(() => vi.advanceTimersByTime(600));
+
+    battle.totals = [1, 2];
+    session.revision = 4;
+    act(() => socket.emit(mockApi.publicState('s-arena-lead')));
+    expect(screen.getByTestId('present-battle-lead')).toHaveTextContent('🐙 TAKES THE LEAD!');
+    expect(screen.getByTestId('present-battle-side-1')).toHaveAttribute('data-fx', 'attack');
+    expect(screen.getByTestId('present-battle-side-0')).toHaveAttribute('data-fx', 'flinch');
+    expect(screen.getByTestId('present-battle-arena')).toHaveClass('present-arena-shake');
+    act(() => vi.advanceTimersByTime(1800));
+    expect(screen.queryByTestId('present-battle-lead')).not.toBeInTheDocument();
+    expect(screen.getByTestId('present-battle-arena')).not.toHaveClass('present-arena-shake');
+
+    battle.totals = [3, 2];
+    session.revision = 5;
+    act(() => socket.emit(mockApi.publicState('s-arena-lead')));
+    expect(screen.queryByTestId('present-battle-lead')).not.toBeInTheDocument();
+
+    act(() => vi.advanceTimersByTime(1500));
+    battle.totals = [3, 4];
+    session.revision = 6;
+    act(() => socket.emit(mockApi.publicState('s-arena-lead')));
+    expect(screen.getByTestId('present-battle-lead')).toHaveTextContent('🐙 TAKES THE LEAD!');
+
+    session.blocks[0].state = 'finalized';
+    battle.phase = 'finalized';
+    battle.remaining_ms = 0;
+    battle.totals = [4, 4];
+    battle.winner_side = null;
+    session.revision = 7;
+    act(() => socket.emit(mockApi.publicState('s-arena-lead')));
+    expect(screen.getByTestId('present-battle-big-word')).toHaveTextContent('TIME!');
+    expect(screen.getByTestId('present-battle-side-0')).not.toHaveAttribute('data-fallen');
+    expect(screen.getByTestId('present-battle-side-1')).not.toHaveAttribute('data-fallen');
+    act(() => vi.advanceTimersByTime(900));
+    expect(screen.getByTestId('present-battle-big-word')).toHaveTextContent('DRAW!');
     vi.useRealTimers();
   });
 
