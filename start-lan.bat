@@ -17,5 +17,6 @@ echo   Open this address:  http://%IP%:8000
 echo.
 start "" /min powershell -NoProfile -Command "Start-Sleep 5; Start-Process 'http://%IP%:8000'"
 cd /d "%~dp0backend"
+.venv\Scripts\python.exe scripts\backup_db.py
 .venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
 pause

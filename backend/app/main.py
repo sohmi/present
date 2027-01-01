@@ -21,6 +21,7 @@ from app.core.csrf import (
     is_plausible_csrf_token,
 )
 from app.core.errors import error_response, register_error_handlers
+from app.core.hardening import HardeningMiddleware, SlidingWindow, check_settings
 from app.core.rate_limit import FixedWindowRateLimiter
 from app.core.security_headers import SecurityHeadersMiddleware
 from app.db import create_db_engine, read_tx
@@ -123,6 +124,13 @@ def create_app(
     proxies ``/api`` and ``/ws`` to this app.
     """
     resolved_settings = settings or get_settings()
+    check_settings(
+        {
+            "PUBLIC_APP_URL": resolved_settings.public_app_url,
+            "COOKIE_SECURE": "true" if resolved_settings.cookie_secure else "false",
+            "ALLOWED_ORIGINS": ",".join(resolved_settings.allowed_origins),
+        }
+    )
     _configure_logging()
 
     app = FastAPI(
@@ -133,7 +141,10 @@ def create_app(
     app.state.settings = resolved_settings
     app.state.rate_limiter = FixedWindowRateLimiter()
     app.add_middleware(CsrfMiddleware)
-    # Added last so it wraps CSRF rejections and every HTTP response too.
+    # Auth throttling and body-size checks run inside the security headers wrapper
+    # so 413/429 responses still carry CSP and the other baseline headers.
+    app.add_middleware(HardeningMiddleware, attempts=SlidingWindow())
+    # Added last so it wraps CSRF, hardening rejections and every HTTP response too.
     app.add_middleware(SecurityHeadersMiddleware)
     register_error_handlers(app)
 
